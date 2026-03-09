@@ -49,24 +49,6 @@ async def transfer_to_representative(websocket, params):
 
 CITIBANK_FUNCTION_DEFINITIONS = [
     {
-        "name": "agent_filler",
-        "description": (
-            "Use this function to provide natural conversational filler before looking up information. "
-            "ALWAYS call this first with message_type='lookup' when you're about to look up customer information. "
-            "After calling this, immediately follow up with the appropriate lookup function."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "message_type": {
-                    "type": "string",
-                    "enum": ["lookup", "general"],
-                }
-            },
-            "required": ["message_type"],
-        },
-    },
-    {
         "name": "verify_identity",
         "description": (
             "Verify a customer's identity to grant account access. Call this when the customer wants "

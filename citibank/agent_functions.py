@@ -100,7 +100,8 @@ CITIBANK_FUNCTION_DEFINITIONS = [
         "name": "get_account_balance",
         "description": (
             "Get the current balance for a verified customer's account. "
-            "Always call verify_identity first to get the account_id."
+            "Use the account_id returned by verify_identity earlier in this conversation. "
+            "Do NOT call verify_identity again if you already have an account_id."
         ),
         "parameters": {
             "type": "object",
@@ -117,7 +118,8 @@ CITIBANK_FUNCTION_DEFINITIONS = [
         "name": "get_recent_transactions",
         "description": (
             "Get recent transactions for a verified customer's account. "
-            "Always call verify_identity first to get the account_id. "
+            "Use the account_id returned by verify_identity earlier in this conversation. "
+            "Do NOT call verify_identity again if you already have an account_id. "
             "Read transactions naturally: 'Your most recent transactions are: [list them out]'"
         ),
         "parameters": {

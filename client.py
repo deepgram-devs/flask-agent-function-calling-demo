@@ -18,6 +18,10 @@ from common.agent_templates import AgentTemplates, AGENT_AUDIO_SAMPLE_RATE
 import logging
 from common.business_logic import MOCK_DATA
 from common.log_formatter import CustomFormatter
+from citibank.agent_functions import CITIBANK_FUNCTION_MAP
+from citibank.business_logic import get_citibank_data, regenerate_citibank_data
+
+FUNCTION_MAP = {**FUNCTION_MAP, **CITIBANK_FUNCTION_MAP}
 
 
 # Configure Flask and SocketIO
@@ -256,7 +260,7 @@ class VoiceAgent:
                                     )
 
                                 # Special handling for functions that need websocket
-                                if function_name in ["agent_filler", "end_call"]:
+                                if function_name in ["agent_filler", "end_call", "transfer_to_representative"]:
                                     result = await func(self.ws, parameters)
 
                                     if function_name == "agent_filler":
@@ -284,7 +288,7 @@ class VoiceAgent:
                                         )
                                         continue
 
-                                    elif function_name == "end_call":
+                                    elif function_name in ["end_call", "transfer_to_representative"]:
                                         # Extract messages
                                         inject_message = result["inject_message"]
                                         function_response = result["function_response"]
@@ -672,6 +676,18 @@ def get_tts_models():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/citibank/mock-data")
+def citibank_mock_data():
+    return jsonify(get_citibank_data())
+
+
+@app.route("/citibank/regenerate", methods=["POST"])
+def citibank_regenerate():
+    data = regenerate_citibank_data()
+    socketio.emit("citibank_data_updated", data)
+    return jsonify(data)
+
+
 voice_agent = None
 voice_agent_thread = None
 
@@ -744,6 +760,11 @@ def handle_start_voice_agent(data=None):
         language = data.get("language", default_language) if data else default_language
         # Check if browser is handling audio capture
         browser_audio = data.get("browserAudio", False) if data else False
+
+        # Auto-regenerate Citibank mock data on each session start
+        if config_id == "citibank":
+            new_data = regenerate_citibank_data()
+            socketio.emit("citibank_data_updated", new_data)
 
         voice_agent = VoiceAgent(
             industry=config_id,

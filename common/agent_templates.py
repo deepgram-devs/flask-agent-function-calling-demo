@@ -139,25 +139,31 @@ class AgentTemplates:
         if language != "en":
             config_language = language
 
-        # Hotword mode: register the hotword and extend system prompt + functions
-        set_hotword(hotword)
-        if hotword:
-            system_prompt += (
-                f"\n\nHOTWORD ACTIVATION (CRITICAL RULE):\n"
-                f"You are in hotword mode. The activation hotword is \"{hotword}\".\n"
-                f"You MUST call check_hotword with the exact transcript before responding to ANYTHING the user says.\n"
-                f"- If check_hotword returns {{\"active\": false}}: Do not speak. Stay completely silent.\n"
-                f"- If check_hotword returns {{\"active\": true}}: Respond naturally to the \"query\" field.\n"
-                f"This rule applies to every single utterance, no exceptions.\n\n"
-                f"ENDING A HOTWORD CONVERSATION:\n"
-                f"When the user's request is fully resolved and they signal they are done "
-                f"(e.g. 'thanks', 'got it', 'okay', 'perfect', 'that's all', 'great'), "
-                f"call close_hotword_session, then give a brief closing remark and go silent. "
-                f"Do not keep the conversation going after the task is complete."
-            )
-            functions = FUNCTION_DEFINITIONS + [CHECK_HOTWORD_DEFINITION, CLOSE_HOTWORD_SESSION_DEFINITION]
+        # Industry-specific or hotword function definitions
+        if industry == "citibank":
+            from citibank.agent_functions import CITIBANK_FUNCTION_DEFINITIONS
+            set_hotword(None)
+            functions = CITIBANK_FUNCTION_DEFINITIONS
         else:
-            functions = FUNCTION_DEFINITIONS
+            # Hotword mode: register the hotword and extend system prompt + functions
+            set_hotword(hotword)
+            if hotword:
+                system_prompt += (
+                    f"\n\nHOTWORD ACTIVATION (CRITICAL RULE):\n"
+                    f"You are in hotword mode. The activation hotword is \"{hotword}\".\n"
+                    f"You MUST call check_hotword with the exact transcript before responding to ANYTHING the user says.\n"
+                    f"- If check_hotword returns {{\"active\": false}}: Do not speak. Stay completely silent.\n"
+                    f"- If check_hotword returns {{\"active\": true}}: Respond naturally to the \"query\" field.\n"
+                    f"This rule applies to every single utterance, no exceptions.\n\n"
+                    f"ENDING A HOTWORD CONVERSATION:\n"
+                    f"When the user's request is fully resolved and they signal they are done "
+                    f"(e.g. 'thanks', 'got it', 'okay', 'perfect', 'that's all', 'great'), "
+                    f"call close_hotword_session, then give a brief closing remark and go silent. "
+                    f"Do not keep the conversation going after the task is complete."
+                )
+                functions = FUNCTION_DEFINITIONS + [CHECK_HOTWORD_DEFINITION, CLOSE_HOTWORD_SESSION_DEFINITION]
+            else:
+                functions = FUNCTION_DEFINITIONS
 
         # Build listen provider (add language for non-English STT)
         listen_provider = {"type": "deepgram", "model": "nova-3"}

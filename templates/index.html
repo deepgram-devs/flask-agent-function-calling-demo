@@ -886,12 +886,15 @@
       }
       container.innerHTML = data.accounts.map(acc => `
         <div style="background: rgba(255,255,255,0.04); border: 1px solid var(--dg-color-border); border-radius: 6px; padding: 0.75rem; margin-bottom: 0.75rem;">
-          <div style="font-weight: 700; font-size: 0.9rem; margin-bottom: 0.4rem;">${acc.name}</div>
-          <div style="font-size: 0.78rem; line-height: 2; color: var(--dg-color-text-muted);">
+          <div style="font-weight: 700; font-size: 0.9rem; margin-bottom: 0.4rem;">${acc.name} ${acc.card_locked ? '<span style="color:#ff6b6b; font-size:0.7rem;">🔒 LOCKED</span>' : ''}</div>
+          <div style="font-size: 0.78rem; line-height: 1.9; color: var(--dg-color-text-muted);">
             <div>DOB: <span style="color: #fff;">${formatDob(acc.dob)}</span></div>
             <div>Last 4: <span style="color: #fff; font-weight: 600; letter-spacing: 0.1em;">${acc.last_four}</span></div>
-            <div>Balance: <span style="color: #13ef95; font-weight: 600;">$${acc.balance.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}</span></div>
-            <div style="color: rgba(255,255,255,0.4);">${acc.account_type}</div>
+            <div>Balance: <span style="color: #13ef95; font-weight: 600;">$${acc.balance.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}</span> <span style="color:rgba(255,255,255,0.3);">${acc.account_type}</span></div>
+            <div>Due: <span style="color: #ffb347; font-weight: 600;">$${acc.balance_due.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}</span> <span style="color:rgba(255,255,255,0.3);">by ${acc.payment_due_date}</span></div>
+            <div>Rewards: <span style="color: #87d7ff;">${acc.rewards_points.toLocaleString()} pts</span></div>
+            ${acc.late_fee > 0 ? `<div style="color: #ff6b6b;">Late fee: $${acc.late_fee.toFixed(2)}</div>` : ''}
+            ${acc.autopay.enrolled ? `<div style="color: rgba(255,255,255,0.4);">Autopay: ${acc.autopay.amount_type}</div>` : '<div style="color: rgba(255,255,255,0.25);">No autopay</div>'}
           </div>
           <div style="margin-top: 0.5rem; border-top: 1px solid rgba(255,255,255,0.07); padding-top: 0.5rem;">
             <div style="font-size: 0.7rem; font-weight: 600; color: var(--dg-color-text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.3rem;">Recent</div>

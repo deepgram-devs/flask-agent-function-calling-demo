@@ -687,8 +687,9 @@ textarea {
 
 /* ── Narrower screens ────────────────────────────────────── */
 
-/* Tablets: the side column moves under the conversation, so both keep a usable width */
-@media (min-width: 720px) and (max-width: 1199px) {
+/* Tablets: the side column moves under the conversation, so both keep a usable width.
+   Short screens of any width use the stacked phone layout below instead. */
+@media (720px <= width < 1200px) and (height >= 560px) {
   .app {
     display: grid;
     grid-template-columns: 17rem minmax(0, 1fr);
@@ -704,7 +705,7 @@ textarea {
     width: auto; /* the grid track sets the width */
   }
 
-  .app:has(.sidebar.collapsed) {
+  .app.rail-collapsed {
     grid-template-columns: 3rem minmax(0, 1fr);
   }
 
@@ -717,8 +718,8 @@ textarea {
   }
 }
 
-/* Phones: one column that scrolls; the stage sits above the conversation */
-@media (max-width: 719px) {
+/* Phones and short screens: one column that scrolls; the stage sits above the conversation */
+@media (width < 720px) or (height < 560px) {
   body {
     height: auto;
     overflow: auto;

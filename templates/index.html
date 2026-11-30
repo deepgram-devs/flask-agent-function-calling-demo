@@ -110,7 +110,7 @@
 
   <!-- Builder slide-in panel -->
   <div class="builder-overlay" id="builder-overlay"></div>
-  <div class="builder-panel" id="builder-panel" role="dialog" aria-modal="true" aria-labelledby="builder-title">
+  <div class="builder-panel" id="builder-panel" role="dialog" aria-modal="true" aria-labelledby="builder-title" inert>
     <div class="builder-header">
       <h2 id="builder-title">New demo</h2>
       <button class="icon-button" id="builder-close" title="Close">
@@ -200,7 +200,10 @@
     let selectedConfig = null;
     let allTTSModels = [];
     let builderVoiceWanted = '';  // voice of the config open in the builder
-    let builderOpener = null;     // element to refocus when the builder closes
+    // Where focus returns when the builder closes. A selector, not an element:
+    // Safari does not focus a clicked button, and saving re-renders the cards.
+    let builderReturnTo = null;
+    let builderSession = 0;       // bumped per open; a late save response checks it
 
     const LANG_NAMES = { en:'English', es:'Spanish', fr:'French', de:'German', hi:'Hindi', ja:'Japanese', ko:'Korean', pt:'Portuguese', it:'Italian', nl:'Dutch', pl:'Polish', ru:'Russian', zh:'Chinese', ar:'Arabic', tl:'Tagalog' };
 
@@ -241,6 +244,7 @@
       const icon = document.getElementById('left-toggle-icon');
       const toggle = document.getElementById('left-toggle');
       const collapsed = panel.classList.toggle('collapsed');
+      document.querySelector('.app').classList.toggle('rail-collapsed', collapsed);
       icon.className = collapsed ? 'fa fa-chevron-right' : 'fa fa-chevron-left';
       toggle.title = collapsed ? 'Expand panel' : 'Collapse panel';
       toggle.setAttribute('aria-expanded', String(!collapsed));
@@ -337,7 +341,10 @@
       const overlay = document.getElementById('builder-overlay');
       const title = document.getElementById('builder-title');
       const form = document.getElementById('builder-form');
-      builderOpener = document.activeElement;
+      builderSession++;
+      builderReturnTo = existingConfig
+        ? `#demo-selector [data-config-id="${existingConfig.id}"] .edit-config-btn`
+        : '#new-demo-btn';
       form.reset();
       if (existingConfig) {
         title.textContent = 'Edit demo';
@@ -362,6 +369,8 @@
         document.getElementById('builder-id').value = '';
         builderVoiceWanted = '';
       }
+      document.querySelector('.app').inert = true;
+      panel.inert = false;
       panel.classList.add('open');
       overlay.classList.add('open');
       document.getElementById('builder-name').focus();
@@ -370,10 +379,13 @@
     function closeBuilder() {
       const panel = document.getElementById('builder-panel');
       if (!panel.classList.contains('open')) return;
+      panel.inert = true;
+      document.querySelector('.app').inert = false;
       panel.classList.remove('open');
       document.getElementById('builder-overlay').classList.remove('open');
-      if (builderOpener && builderOpener.isConnected) builderOpener.focus();
-      builderOpener = null;
+      const target = builderReturnTo && document.querySelector(builderReturnTo);
+      if (target) target.focus();
+      builderReturnTo = null;
     }
 
     document.addEventListener('keydown', (e) => {
@@ -393,14 +405,17 @@
       if (!data.id) {
         data.id = data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
       }
+      const session = builderSession;
       const res = await fetch('/configs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
       });
       if (res.ok) {
-        closeBuilder();
+        // Re-render first so focus can return to the new Edit button, and close
+        // only the builder this save came from, not one opened since.
         await loadConfigs();
+        if (session === builderSession) closeBuilder();
       } else {
         alert('Failed to save demo config.');
       }
@@ -679,7 +694,9 @@
         outputAnalyser.fftSize = 1024;
         nextPlayTime = audioOutputContext.currentTime;
       }
-      if (audioOutputContext.state === 'suspended') audioOutputContext.resume().catch(() => {});
+      if (audioOutputContext.state === 'suspended') {
+        audioOutputContext.resume().catch(err => console.error('Could not resume audio output:', err));
+      }
     }
     let audioOutputSampleRate = 16000;
     let lastSeq = -1;

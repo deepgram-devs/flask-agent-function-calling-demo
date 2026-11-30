@@ -90,6 +90,16 @@ def test_explicit_english_overrides_a_non_english_config():
     assert "language" not in t.settings["agent"]["listen"]["provider"]
 
 
+def test_configured_name_without_a_configured_model_is_kept(configs_dir):
+    from common.agent_templates import AgentTemplates
+
+    (configs_dir / "name-only.json").write_text(
+        json.dumps({"id": "name-only", "systemPrompt": "I am {{agentName}}", "voiceName": "Penny"})
+    )
+    t = AgentTemplates("name-only")
+    assert t.voiceName == "Penny" and t.settings["agent"]["think"]["prompt"] == "I am Penny"
+
+
 def test_empty_config_language_sends_english(configs_dir):
     from common.agent_templates import AgentTemplates
 
@@ -177,7 +187,13 @@ def test_api_start_with_a_model_override_names_the_voice_after_it(http, client_m
 def test_api_start_rejects_a_falsy_config_id(http, no_thread):
     assert http.post("/api/start-session", json={"config_id": False}).status_code == 400
     assert http.post("/api/start-session", json={"config_id": ""}).status_code == 400
+    assert http.post("/api/start-session", json={"config_id": None}).status_code == 400
     assert no_thread == []
+
+
+def test_api_start_with_a_blank_legacy_industry_uses_the_default(http, client_module, no_thread):
+    assert http.post("/api/start-session", json={"industry": ""}).get_json()["status"] == "started"
+    assert client_module.voice_agent.agent_templates.industry == "deepgram"
 
 
 def test_api_start_validates_before_the_already_running_check(http, no_thread):

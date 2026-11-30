@@ -109,7 +109,7 @@ class AgentTemplates:
             voiceName
             or (
                 config.get("voiceName")
-                if self.voiceModel == config.get("voiceModel")
+                if self.voiceModel == (config.get("voiceModel") or VOICE)
                 else None
             )
             or self._voice_name_from_model(self.voiceModel)

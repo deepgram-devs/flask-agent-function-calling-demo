@@ -820,12 +820,11 @@ def _start_session(data, browser_audio, owner_sid=None):
         raise SessionRequestError("body must be a JSON object")
 
     # Accept config_id (new) or industry (legacy); config_id takes precedence.
-    # Only an absent id falls back: a supplied one must be valid.
-    config_id = data.get("config_id")
-    if config_id is None:
-        config_id = data.get("industry")
-    if config_id is None:
-        config_id = "deepgram"
+    # Only an absent config_id falls back: a supplied one, null included, must be valid.
+    if "config_id" in data:
+        config_id = data["config_id"]
+    else:
+        config_id = data.get("industry") or "deepgram"
     if not AgentTemplates.is_valid_id(config_id):
         raise SessionRequestError(f"invalid config_id: {config_id!r}")
 

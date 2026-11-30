@@ -10,6 +10,7 @@
   "functions": ["check_account_status", "get_order_status", "escalate_ticket"],
   "ttsProvider": "eleven_labs",
   "elevenLabsVoiceId": "G1AxVA91PtrWu96MHgTC",
+  "elevenLabsVoiceName": "Manay Shania",
   "elevenLabsModel": "eleven_turbo_v2_5",
   "mode": "voice_agent",
   "greeting": "Magandang araw po! Salamat sa inyong pagtawag sa PhilAssist. Ako po si {{agentName}}. Paano ko kayo matutulungan ngayon?"

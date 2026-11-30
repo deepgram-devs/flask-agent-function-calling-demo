@@ -14,6 +14,44 @@
 
   <style>
     :root { color-scheme: dark; }
+
+    .dg-columns {
+      display: flex !important;
+    }
+    .dg-columns__main {
+      flex: 1 1 0 !important;
+      min-width: 30% !important;
+    }
+    #left-panel {
+      transition: width 0.25s ease;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden !important;
+    }
+    #left-panel.collapsed {
+      width: 40px !important;
+      min-width: 40px !important;
+    }
+    #left-panel.collapsed #left-panel-content {
+      display: none;
+    }
+    #left-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 0.5rem;
+      background: none;
+      border: none;
+      cursor: pointer;
+      color: var(--dg-color-text-muted);
+      flex-shrink: 0;
+      width: 100%;
+    }
+    #left-toggle:hover { color: var(--dg-color-text); }
+    #left-panel.collapsed #left-toggle {
+      justify-content: center;
+    }
   </style>
 </head>
 <body>
@@ -24,8 +62,11 @@
   <div class="dg-columns" style="height: 100vh; overflow: hidden;">
 
     <!-- LEFT PANEL: Demo selector + controls -->
-    <aside class="dg-columns__aside" style="overflow-y: auto; border-right: 1px solid var(--dg-color-border);">
-      <div style="padding: 1rem;">
+    <aside class="dg-columns__aside" id="left-panel" style="border-right: 1px solid var(--dg-color-border);">
+      <button id="left-toggle" onclick="toggleLeftPanel()" title="Toggle panel">
+        <i id="left-toggle-icon" class="fa fa-chevron-left"></i>
+      </button>
+      <div id="left-panel-content" style="overflow-y: auto; flex: 1; padding: 0 1rem 1rem;">
         <div class="dg-page-heading">
           <h1 class="dg-page-heading__title">Voice Agent Demo</h1>
           <p class="dg-page-heading__subtitle">Select a demo to begin</p>
@@ -78,7 +119,7 @@
             <i class="fa fa-microphone"></i> Start Session
           </button>
         </div>
-      </div>
+      </div> <!-- end #left-panel-content -->
     </aside>
 
     <!-- CENTER PANEL: Conversation transcript -->
@@ -94,7 +135,7 @@
     </main>
 
     <!-- RIGHT PANEL: Event log / Database -->
-    <aside class="dg-columns__aside dg-columns__aside--right" style="overflow: hidden; border-left: 1px solid var(--dg-color-border); display: flex; flex-direction: column;">
+    <aside class="dg-columns__aside dg-columns__aside--right" style="overflow: hidden; border-left: 1px solid var(--dg-color-border); display: flex; flex-direction: column; flex-shrink: 1; min-width: 0;">
       <!-- Tab bar -->
       <div style="display: flex; border-bottom: 1px solid var(--dg-color-border); flex-shrink: 0;">
         <button id="tab-eventlog-btn" onclick="switchRightTab('eventlog')" style="flex: 1; padding: 0.6rem 0.5rem; font-size: 0.8rem; font-weight: 600; background: none; border: none; border-bottom: 2px solid #13ef95; color: #13ef95; cursor: pointer;">Event Log</button>
@@ -220,6 +261,14 @@
       statusIndicator.textContent = label;
     }
 
+    // ── Left panel toggle ─────────────────────────────────
+    function toggleLeftPanel() {
+      const panel = document.getElementById('left-panel');
+      const icon = document.getElementById('left-toggle-icon');
+      const collapsed = panel.classList.toggle('collapsed');
+      icon.className = collapsed ? 'fa fa-chevron-right' : 'fa fa-chevron-left';
+    }
+
     // ── Config loader ─────────────────────────────────────
     async function loadConfigs() {
       const res = await fetch('/configs');
@@ -250,7 +299,7 @@
             <div>
               <div style="font-weight: 600;">${cfg.name}</div>
               <div style="font-size: 0.8rem; color: var(--dg-color-text-muted);">${cfg.company || ''} &middot; ${cfg.language || ''}</div>
-              <div style="font-size: 0.75rem; color: var(--dg-color-text-muted); margin-top: 0.15rem;">${cfg.ttsProvider === 'eleven_labs' ? 'ElevenLabs &middot; ' + (cfg.elevenLabsModel || 'eleven_turbo_v2_5') : (n => n.charAt(0).toUpperCase() + n.slice(1))(cfg.voiceName || (cfg.voiceModel || '').replace('aura-2-','').replace('aura-','').split('-')[0]) }</div>
+              <div style="font-size: 0.75rem; color: var(--dg-color-text-muted); margin-top: 0.15rem;">${cfg.ttsProvider === 'eleven_labs' ? (cfg.elevenLabsVoiceName || cfg.elevenLabsModel || 'eleven_turbo_v2_5') : (n => n.charAt(0).toUpperCase() + n.slice(1))(cfg.voiceName || (cfg.voiceModel || '').replace('aura-2-','').replace('aura-','').split('-')[0]) }</div>
             </div>
             <button class="dg-btn dg-btn--ghost dg-btn--xs edit-config-btn" data-config-id="${cfg.id}" title="Edit">
               <i class="fa fa-edit"></i>
@@ -541,7 +590,7 @@
           // Create output AudioContext here (inside user gesture) so Chrome's
           // autoplay policy doesn't block audio playback later
           if (!audioOutputContext || audioOutputContext.state === 'closed') {
-            audioOutputContext = new (window.AudioContext || window.webkitAudioContext)();
+            audioOutputContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
             nextPlayTime = audioOutputContext.currentTime;
           }
           if (audioOutputContext.state === 'suspended') {
@@ -604,7 +653,7 @@
       try {
         if (!audioOutputContext || audioOutputContext.state === 'closed') {
           // Fallback only -- context should already be created in startAudioCapture
-          audioOutputContext = new (window.AudioContext || window.webkitAudioContext)();
+          audioOutputContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
           nextPlayTime = audioOutputContext.currentTime;
         }
         if (sampleRate) audioOutputSampleRate = sampleRate;
@@ -791,7 +840,7 @@
 
     function appendEventLog(data) {
       const div = document.createElement('div');
-      div.style.cssText = 'padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.05); word-break: break-all;';
+      div.style.cssText = 'padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.05); overflow-wrap: break-word; word-break: break-word;';
       div.innerHTML = convertAnsiToHtml(data.message || JSON.stringify(data));
       eventLog.appendChild(div);
       eventLog.scrollTop = eventLog.scrollHeight;

@@ -67,12 +67,12 @@ async def transfer_to_representative(websocket, params):
 CITIBANK_FUNCTION_DEFINITIONS = [
     {
         "name": "verify_identity",
-        "description": "Verify a customer's identity before any account access. Collect full name, date of birth (convert to YYYY-MM-DD), and last four digits of account number. If verified, use the returned account_id for ALL subsequent calls — never call this again in the same session.",
+        "description": "Verify a customer's identity before any account access. Collect full name, date of birth, and last four digits of account number. Accept the date of birth in any spoken format (e.g. 'April 20th 1968') and convert it to YYYY-MM-DD internally before calling. If verified, use the returned account_id for ALL subsequent calls — never call this again in the same session.",
         "parameters": {
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "Full name as spoken"},
-                "dob": {"type": "string", "description": "Date of birth in YYYY-MM-DD format"},
+                "dob": {"type": "string", "description": "Date of birth in YYYY-MM-DD format. Convert from however the customer states it — never ask them to say it in a specific format."},
                 "last_four": {"type": "string", "description": "Last 4 digits of account number"},
             },
             "required": ["name", "dob", "last_four"],

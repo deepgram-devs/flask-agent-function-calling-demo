@@ -261,6 +261,14 @@
       statusIndicator.textContent = label;
     }
 
+    // Config fields and log lines come from the server and, through the demo
+    // builder, from any visitor. Escape them before they go into innerHTML.
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      })[ch]);
+    }
+
     // ── Left panel toggle ─────────────────────────────────
     function toggleLeftPanel() {
       const panel = document.getElementById('left-panel');
@@ -297,11 +305,11 @@
         card.innerHTML = `
           <div style="display: flex; justify-content: space-between; align-items: flex-start;">
             <div>
-              <div style="font-weight: 600;">${cfg.name}</div>
-              <div style="font-size: 0.8rem; color: var(--dg-color-text-muted);">${cfg.company || ''} &middot; ${cfg.language || ''}</div>
-              <div style="font-size: 0.75rem; color: var(--dg-color-text-muted); margin-top: 0.15rem;">${cfg.ttsProvider === 'eleven_labs' ? (cfg.elevenLabsVoiceName || cfg.elevenLabsModel || 'eleven_turbo_v2_5') : (n => n.charAt(0).toUpperCase() + n.slice(1))(cfg.voiceName || (cfg.voiceModel || '').replace('aura-2-','').replace('aura-','').split('-')[0]) }</div>
+              <div style="font-weight: 600;">${escapeHtml(cfg.name)}</div>
+              <div style="font-size: 0.8rem; color: var(--dg-color-text-muted);">${escapeHtml(cfg.company)} &middot; ${escapeHtml(cfg.language)}</div>
+              <div style="font-size: 0.75rem; color: var(--dg-color-text-muted); margin-top: 0.15rem;">${escapeHtml(cfg.ttsProvider === 'eleven_labs' ? (cfg.elevenLabsVoiceName || cfg.elevenLabsModel || 'eleven_turbo_v2_5') : (n => n.charAt(0).toUpperCase() + n.slice(1))(cfg.voiceName || (cfg.voiceModel || '').replace('aura-2-','').replace('aura-','').split('-')[0])) }</div>
             </div>
-            <button class="dg-btn dg-btn--ghost dg-btn--xs edit-config-btn" data-config-id="${cfg.id}" title="Edit">
+            <button class="dg-btn dg-btn--ghost dg-btn--xs edit-config-btn" data-config-id="${escapeHtml(cfg.id)}" title="Edit">
               <i class="fa fa-edit"></i>
             </button>
           </div>
@@ -769,6 +777,8 @@
 
     socket.on('disconnect', () => {
       console.log('Disconnected from server');
+      // The server ends this tab's session on disconnect, so release the mic too.
+      stopAudioCapture();
       isActive = false;
       startBtn.innerHTML = '<i class="fa fa-microphone"></i> Start Session';
       setStatus('idle', 'Disconnected');
@@ -854,7 +864,7 @@
         '[38;5;183m': 'color: #d7afff;',
         '[38;5;186m': 'color: #d7d787;',
       };
-      let html = text.replace(/\[0m/g, '');
+      let html = escapeHtml(text).replace(/\[0m/g, '');
       for (const [ansi, style] of Object.entries(colorMap)) {
         const parts = html.split(ansi);
         if (parts.length > 1) {

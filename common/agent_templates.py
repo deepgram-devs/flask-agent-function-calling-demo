@@ -1,6 +1,7 @@
 import json
 import os
 import glob
+import re
 from pathlib import Path
 from common.agent_functions import FUNCTION_DEFINITIONS, CHECK_HOTWORD_DEFINITION, CLOSE_HOTWORD_SESSION_DEFINITION, set_hotword
 from common.prompt_templates import DEEPGRAM_PROMPT_TEMPLATE, PROMPT_TEMPLATE
@@ -40,6 +41,12 @@ AUDIO_SETTINGS = {
 # ---------------------------------------------------------------------------
 
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
+
+# A config id is the filename stem under CONFIGS_DIR. DO NOT loosen this to
+# allow '/', '.' or '\\': ids arrive from anonymous requests (POST /configs,
+# DELETE /configs/<id>, session start), and a path character would let them
+# read, write or delete .json files outside configs/.
+CONFIG_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 # ---------------------------------------------------------------------------
@@ -85,15 +92,18 @@ class AgentTemplates:
     def __init__(
         self,
         industry="deepgram",
-        voiceModel="aura-2-thalia-en",
+        voiceModel=None,
         voiceName="",
-        language="en",
+        language=None,
         docs_dir="deepgram-docs/fern/docs",
     ):
+        # voiceModel and language default to None, meaning "use the config's".
+        # Any value the caller passes wins, including aura-2-thalia-en and "en".
         self.industry = industry
-        self.voiceModel = voiceModel
-        self.voiceName = voiceName if voiceName else self._voice_name_from_model(voiceModel)
-        self.language = language
+        cfg = AgentTemplates.load(industry)
+        self.voiceModel = voiceModel or (cfg or {}).get("voiceModel") or VOICE
+        self.voiceName = voiceName if voiceName else self._voice_name_from_model(self.voiceModel)
+        self.language = language or "en"
 
         self.voice_agent_url = VOICE_AGENT_URL
         self.user_audio_sample_rate = USER_AUDIO_SAMPLE_RATE
@@ -102,17 +112,16 @@ class AgentTemplates:
         self.agent_audio_sample_rate = AGENT_AUDIO_SAMPLE_RATE
         self.agent_audio_bytes_per_sec = AGENT_AUDIO_BYTES_PER_SEC
 
-        # Try to load config from JSON; fall back to a sensible default
-        cfg = AgentTemplates.load(industry)
+        # Use the JSON config when there is one; fall back to a sensible default
         if cfg:
             system_prompt = cfg.get("systemPrompt", "")
             greeting = cfg.get("greeting", "Hello, how can I help you today?")
-            voice_model = cfg.get("voiceModel", voiceModel)
-            config_language = cfg.get("language", language)
+            voice_model = self.voiceModel
+            config_language = cfg.get("language", self.language)
             hotword = cfg.get("hotword")
             # Substitute {{agentName}} using the caller-passed voice name/model,
             # not the config default (which would ignore the user's selection)
-            agent_name = voiceName if voiceName else AgentTemplates._voice_name_from_model(voiceModel)
+            agent_name = self.voiceName
             system_prompt = system_prompt.replace("{{agentName}}", agent_name)
             greeting = greeting.replace("{{agentName}}", agent_name)
         else:
@@ -121,8 +130,8 @@ class AgentTemplates:
                 current_date=datetime.now().strftime("%A, %B %d, %Y")
             )
             greeting = "Hello, how can I help you today?"
-            voice_model = voiceModel
-            config_language = language
+            voice_model = self.voiceModel
+            config_language = self.language
             hotword = None
 
             # Special case: deepgram industry still uses doc-based prompt
@@ -134,9 +143,9 @@ class AgentTemplates:
                 system_prompt = DEEPGRAM_PROMPT_TEMPLATE.format(documentation=doc_text)
 
         # Override voice model and language if explicitly passed by caller
-        if voiceModel != "aura-2-thalia-en":
+        if voiceModel:
             voice_model = voiceModel
-        if language != "en":
+        if language:
             config_language = language
 
         # Industry-specific or hotword function definitions
@@ -227,13 +236,26 @@ class AgentTemplates:
                 cfg = json.load(fh)
             if not cfg.get("disabled"):
                 configs.append(cfg)
-        configs.sort(key=lambda c: (0 if c.get("default") else 1, c.get("id", "")))
+        configs.sort(key=lambda c: (0 if c.get("default") else 1, str(c.get("id", ""))))
         return configs
 
     @staticmethod
+    def is_valid_id(config_id) -> bool:
+        """True for an id that names a file directly inside CONFIGS_DIR."""
+        return isinstance(config_id, str) and CONFIG_ID_PATTERN.fullmatch(config_id) is not None
+
+    @staticmethod
+    def _path(config_id: str) -> Path:
+        if not AgentTemplates.is_valid_id(config_id):
+            raise ValueError(f"invalid config id: {config_id!r}")
+        return CONFIGS_DIR / f"{config_id}.json"
+
+    @staticmethod
     def load(config_id: str):
-        """Load a single config by id (matches filename stem)."""
-        path = CONFIGS_DIR / f"{config_id}.json"
+        """Load a single config by id (matches filename stem). None if absent or invalid."""
+        if not AgentTemplates.is_valid_id(config_id):
+            return None
+        path = AgentTemplates._path(config_id)
         if not path.exists():
             return None
         with open(path) as fh:
@@ -242,8 +264,7 @@ class AgentTemplates:
     @staticmethod
     def save(config: dict) -> dict:
         """Write a config dict to configs/<id>.json."""
-        config_id = config["id"]
-        path = CONFIGS_DIR / f"{config_id}.json"
+        path = AgentTemplates._path(config["id"])
         with open(path, "w") as fh:
             json.dump(config, fh, indent=2)
         return config
@@ -251,7 +272,9 @@ class AgentTemplates:
     @staticmethod
     def delete(config_id: str) -> bool:
         """Delete configs/<id>.json. Returns True if deleted."""
-        path = CONFIGS_DIR / f"{config_id}.json"
+        if not AgentTemplates.is_valid_id(config_id):
+            return False
+        path = AgentTemplates._path(config_id)
         if path.exists():
             path.unlink()
             return True

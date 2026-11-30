@@ -251,16 +251,28 @@ def manage_autopay(account_id: str, action: str, amount_type: str = None, fixed_
     if action == "cancel":
         account["autopay"] = {"enrolled": False, "amount_type": None, "fixed_amount": None, "payment_method": None}
         return {"success": True, "message": "Autopay has been cancelled."}
+    amount_type = amount_type or "minimum"
+    if amount_type not in ("minimum", "full", "fixed"):
+        return {"error": f"Unknown autopay amount type: {amount_type}"}
+    if amount_type == "fixed":
+        try:
+            fixed_amount = float(fixed_amount)
+        except (TypeError, ValueError):
+            return {"error": "A fixed autopay amount is required for the fixed amount type."}
+        if fixed_amount <= 0:
+            return {"error": "The fixed autopay amount must be greater than zero."}
+    else:
+        fixed_amount = None
     pm = next((p for p in account["payment_methods"] if p["id"] == payment_method_id), None) if payment_method_id else None
     if not pm and account["payment_methods"]:
         pm = account["payment_methods"][0]
     account["autopay"] = {
         "enrolled": True,
-        "amount_type": amount_type or "minimum",
+        "amount_type": amount_type,
         "fixed_amount": fixed_amount,
         "payment_method": pm["id"] if pm else None,
     }
-    desc = {"minimum": "minimum payment", "full": "full balance", "fixed": f"${fixed_amount:,.2f}"}.get(amount_type or "minimum", "minimum payment")
+    desc = f"${fixed_amount:,.2f}" if amount_type == "fixed" else {"minimum": "minimum payment", "full": "full balance"}[amount_type]
     return {
         "success": True,
         "message": f"Autopay {'enrolled' if action == 'enroll' else 'updated'} for {desc} from {pm['name']} ending in {pm['last_four']}." if pm else f"Autopay set to {desc}.",

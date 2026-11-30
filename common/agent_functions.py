@@ -285,6 +285,9 @@ CONVERSATION_TIMEOUT = 30.0  # seconds of inactivity before returning to hotword
 
 def set_hotword(hotword: str | None):
     global _current_hotword, _conversation_active, _last_activity_time
+    # A blank or whitespace-only hotword means "no hotword": an empty pattern
+    # would otherwise match every utterance.
+    hotword = hotword.strip() if isinstance(hotword, str) else None
     _current_hotword = hotword.lower() if hotword else None
     _conversation_active = False
     _last_activity_time = 0.0

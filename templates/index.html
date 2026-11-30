@@ -90,9 +90,9 @@
 
     <!-- RIGHT PANEL: event log / database -->
     <aside class="column card side-column">
-      <div class="tabs" role="tablist">
-        <button id="tab-eventlog-btn" class="tab label active" role="tab" aria-selected="true" onclick="switchRightTab('eventlog')">Event log</button>
-        <button id="tab-database-btn" class="tab label" role="tab" aria-selected="false" onclick="switchRightTab('database')">Database</button>
+      <div class="tabs">
+        <button id="tab-eventlog-btn" class="tab label active" aria-pressed="true" aria-controls="eventlog-panel" onclick="switchRightTab('eventlog')">Event log</button>
+        <button id="tab-database-btn" class="tab label" aria-pressed="false" aria-controls="database-panel" onclick="switchRightTab('database')">Database</button>
       </div>
       <div id="eventlog-panel" class="tab-panel">
         <div class="event-log" id="event-log"></div>
@@ -200,6 +200,23 @@
     let selectedConfig = null;
     let allTTSModels = [];
     let builderVoiceWanted = '';  // voice of the config open in the builder
+    let builderOpener = null;     // element to refocus when the builder closes
+
+    const LANG_NAMES = { en:'English', es:'Spanish', fr:'French', de:'German', hi:'Hindi', ja:'Japanese', ko:'Korean', pt:'Portuguese', it:'Italian', nl:'Dutch', pl:'Polish', ru:'Russian', zh:'Chinese', ar:'Arabic', tl:'Tagalog' };
+
+    // Select a language, adding it when the list lacks it. The list is built from
+    // the TTS catalog, which has no voice for some STT languages (e.g. tl), and a
+    // missing option would blank the field and save the config without its language.
+    function setLanguageSelect(sel, lang) {
+      if (!lang) return;
+      if (![...sel.options].some(o => o.value === lang)) {
+        const opt = document.createElement('option');
+        opt.value = lang;
+        opt.textContent = (LANG_NAMES[lang] || lang) + ' (' + lang + ')';
+        sel.appendChild(opt);
+      }
+      sel.value = lang;
+    }
     let currentLanguage = 'en';
     let currentVoiceModel = 'aura-2-thalia-en';
     let currentVoiceName = '';
@@ -298,7 +315,7 @@
       });
       document.getElementById('active-demo-name').textContent = cfg.name;
       // Sync language/voice selects
-      if (cfg.language) document.getElementById('language-select').value = cfg.language;
+      if (cfg.language) setLanguageSelect(document.getElementById('language-select'), cfg.language);
       if (cfg.voiceModel) document.getElementById('voice-model-select').value = cfg.voiceModel;
       // Update current values for session start
       if (cfg.language) currentLanguage = cfg.language;
@@ -320,6 +337,7 @@
       const overlay = document.getElementById('builder-overlay');
       const title = document.getElementById('builder-title');
       const form = document.getElementById('builder-form');
+      builderOpener = document.activeElement;
       form.reset();
       if (existingConfig) {
         title.textContent = 'Edit demo';
@@ -332,7 +350,7 @@
         document.getElementById('builder-greeting').value = existingConfig.greeting || '';
         // Set language first, repopulate voices for that language, then set voice
         const lang = existingConfig.language || 'en';
-        document.getElementById('builder-language').value = lang;
+        setLanguageSelect(document.getElementById('builder-language'), lang);
         populateVoiceSelect(document.getElementById('builder-voice-model'), lang);
         document.getElementById('builder-voice-model').value = existingConfig.voiceModel || '';
         // If /tts-models has not answered yet, loadTTSModels fills this in later
@@ -346,12 +364,21 @@
       }
       panel.classList.add('open');
       overlay.classList.add('open');
+      document.getElementById('builder-name').focus();
     }
 
     function closeBuilder() {
-      document.getElementById('builder-panel').classList.remove('open');
+      const panel = document.getElementById('builder-panel');
+      if (!panel.classList.contains('open')) return;
+      panel.classList.remove('open');
       document.getElementById('builder-overlay').classList.remove('open');
+      if (builderOpener && builderOpener.isConnected) builderOpener.focus();
+      builderOpener = null;
     }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeBuilder();
+    });
 
     document.getElementById('new-demo-btn').addEventListener('click', () => openBuilder(null));
     document.getElementById('builder-close').addEventListener('click', closeBuilder);
@@ -410,7 +437,6 @@
           allTTSModels = (data.models || []).filter(m => m.name);
 
           // Build language dropdowns (main + builder) from model list
-          const langNames = { en:'English', es:'Spanish', fr:'French', de:'German', hi:'Hindi', ja:'Japanese', ko:'Korean', pt:'Portuguese', it:'Italian', nl:'Dutch', pl:'Polish', ru:'Russian', zh:'Chinese', ar:'Arabic', tl:'Tagalog' };
           const langSet = new Set(allTTSModels.map(m => m.language || 'en'));
 
           [document.getElementById('language-select'), document.getElementById('builder-language')].forEach(sel => {
@@ -419,10 +445,10 @@
             Array.from(langSet).sort().forEach(lang => {
               const opt = document.createElement('option');
               opt.value = lang;
-              opt.textContent = (langNames[lang] || lang) + ' (' + lang + ')';
+              opt.textContent = (LANG_NAMES[lang] || lang) + ' (' + lang + ')';
               sel.appendChild(opt);
             });
-            if (prev && langSet.has(prev)) sel.value = prev;
+            setLanguageSelect(sel, prev);
           });
 
           // Set default language and populate voice models
@@ -653,6 +679,7 @@
         outputAnalyser.fftSize = 1024;
         nextPlayTime = audioOutputContext.currentTime;
       }
+      if (audioOutputContext.state === 'suspended') audioOutputContext.resume().catch(() => {});
     }
     let audioOutputSampleRate = 16000;
     let lastSeq = -1;
@@ -917,8 +944,8 @@
       dbPanel.hidden = tab !== 'database';
       evtBtn.classList.toggle('active', tab === 'eventlog');
       dbBtn.classList.toggle('active', tab === 'database');
-      evtBtn.setAttribute('aria-selected', String(tab === 'eventlog'));
-      dbBtn.setAttribute('aria-selected', String(tab === 'database'));
+      evtBtn.setAttribute('aria-pressed', String(tab === 'eventlog'));
+      dbBtn.setAttribute('aria-pressed', String(tab === 'database'));
     }
 
     async function loadCitibankData() {
@@ -937,7 +964,7 @@
         container.innerHTML = '<p class="notice">No data available.</p>';
         return;
       }
-      const money = n => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const money = n => escapeHtml(Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
       // Server-generated fixtures, escaped anyway: tools can change some fields mid-call
       container.innerHTML = data.accounts.map(acc => `
         <div class="account">
@@ -947,8 +974,8 @@
             <dt>Last 4</dt><dd class="font-mono">${escapeHtml(acc.last_four)}</dd>
             <dt>Balance</dt><dd><span class="amount">$${money(acc.balance)}</span> <span class="muted">${escapeHtml(acc.account_type)}</span></dd>
             <dt>Due</dt><dd><span class="amount amount--due">$${money(acc.balance_due)}</span> <span class="muted">by ${escapeHtml(acc.payment_due_date)}</span></dd>
-            <dt>Rewards</dt><dd>${acc.rewards_points.toLocaleString()} pts</dd>
-            ${acc.late_fee > 0 ? `<dt>Late fee</dt><dd class="amount--negative">$${acc.late_fee.toFixed(2)}</dd>` : ''}
+            <dt>Rewards</dt><dd>${escapeHtml(Number(acc.rewards_points).toLocaleString())} pts</dd>
+            ${acc.late_fee > 0 ? `<dt>Late fee</dt><dd class="amount--negative">$${money(acc.late_fee)}</dd>` : ''}
             <dt>Autopay</dt><dd>${acc.autopay.enrolled ? escapeHtml(acc.autopay.amount_type) : '<span class="muted">None</span>'}</dd>
           </dl>
           <div class="account__recent">
@@ -956,7 +983,7 @@
             ${acc.transactions.slice(0, 3).map(t => `
               <div class="transaction">
                 <span class="transaction__desc">${escapeHtml(t.description)}</span>
-                <span class="${t.amount < 0 ? 'amount--negative' : 'amount'}">${t.amount < 0 ? '-' : '+'}$${Math.abs(t.amount).toFixed(2)}</span>
+                <span class="${t.amount < 0 ? 'amount--negative' : 'amount'}">${t.amount < 0 ? '-' : '+'}$${money(Math.abs(t.amount))}</span>
               </div>
             `).join('')}
           </div>
@@ -1008,7 +1035,8 @@
       return Math.min(1, Math.sqrt(sum / ringSamples.length) * 4);
     }
     function tickRing() {
-      const speaking = isActive && !!audioOutputContext && nextPlayTime > audioOutputContext.currentTime;
+      const speaking = isActive && !!audioOutputContext && audioOutputContext.state === 'running'
+        && nextPlayTime > audioOutputContext.currentTime;
       const state = speaking ? 'speaking' : 'listening';
       if (state !== ringState) {
         ring.setAttribute('state', state);

@@ -400,6 +400,8 @@ class VoiceAgent:
 
     async def run(self):
         try:
+            if self.stop_requested:
+                return
             if not await self.setup() or self.stop_requested:
                 return
 
@@ -432,9 +434,11 @@ class VoiceAgent:
         finally:
             # Also reached when setup opened the socket and then failed, or when
             # Stop arrived during setup.
-            if self.ws:
-                await self.ws.close()
-            self.finished = True
+            try:
+                if self.ws:
+                    await self.ws.close()
+            finally:
+                self.finished = True
 
 
 class Speaker:
@@ -656,7 +660,11 @@ def create_config():
     # The builder form only carries some fields. Keep the rest (ElevenLabs
     # provider settings, functions, voiceName) from the config being edited.
     existing = AgentTemplates.load(data["id"]) or {}
-    if data.get("voiceModel") != existing.get("voiceModel") and "voiceName" not in data:
+    if (
+        "voiceModel" in data
+        and data["voiceModel"] != existing.get("voiceModel")
+        and "voiceName" not in data
+    ):
         existing.pop("voiceName", None)  # it named the old model's voice
     config = AgentTemplates.save({**existing, **data})
     return jsonify(config), 201
@@ -810,19 +818,25 @@ def _start_session(data, browser_audio, owner_sid=None):
         data = {}
     if not isinstance(data, dict):
         raise SessionRequestError("body must be a JSON object")
-    if _session_active():
-        return None
-    if voice_agent_thread and voice_agent_thread.is_alive():
-        voice_agent_thread.join(timeout=2.0)
 
-    # Accept config_id (new) or industry (legacy); config_id takes precedence
-    config_id = data.get("config_id") or data.get("industry") or "deepgram"
+    # Accept config_id (new) or industry (legacy); config_id takes precedence.
+    # Only an absent id falls back: a supplied one must be valid.
+    config_id = data.get("config_id")
+    if config_id is None:
+        config_id = data.get("industry")
+    if config_id is None:
+        config_id = "deepgram"
     if not AgentTemplates.is_valid_id(config_id):
         raise SessionRequestError(f"invalid config_id: {config_id!r}")
 
     for field in ("voiceModel", "voiceName", "language", "inputDeviceId", "outputDeviceId"):
         if data.get(field) is not None and not isinstance(data[field], str):
             raise SessionRequestError(f"{field} must be a string")
+
+    if _session_active():
+        return None
+    if voice_agent_thread and voice_agent_thread.is_alive():
+        voice_agent_thread.join(timeout=2.0)
 
     # Empty means "the config's": AgentTemplates resolves model, name and
     # language from the config, and derives the name from an overridden model.

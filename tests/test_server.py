@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import threading
+import types
 
 import pytest
 
@@ -30,6 +32,18 @@ def test_post_config_with_path_id_writes_nothing_outside_configs(http, configs_d
 def test_post_config_non_object_body_is_400(http, configs_dir):
     assert http.post("/configs", json=["id"]).status_code == 400
     assert http.post("/configs", data="nope", content_type="application/json").status_code == 400
+
+
+def test_post_without_a_model_keeps_the_voice_name(http, configs_dir):
+    assert http.post("/configs", json={"id": "citibank", "greeting": "Hi"}).status_code == 201
+    after = json.loads((configs_dir / "citibank.json").read_text())
+    assert after["voiceName"] == "Asteria" and after["greeting"] == "Hi"
+
+
+def test_post_with_a_new_model_drops_the_old_voice_name(http, configs_dir):
+    http.post("/configs", json={"id": "citibank", "voiceModel": "aura-2-thalia-en"})
+    after = json.loads((configs_dir / "citibank.json").read_text())
+    assert "voiceName" not in after
 
 
 def test_edit_keeps_fields_the_builder_form_does_not_carry(http, configs_dir):
@@ -76,6 +90,24 @@ def test_explicit_english_overrides_a_non_english_config():
     assert "language" not in t.settings["agent"]["listen"]["provider"]
 
 
+def test_empty_config_language_sends_english(configs_dir):
+    from common.agent_templates import AgentTemplates
+
+    (configs_dir / "no-lang.json").write_text(json.dumps({"id": "no-lang", "systemPrompt": "p", "language": ""}))
+    t = AgentTemplates("no-lang")
+    assert t.language == "en" and t.settings["agent"]["language"] == "en"
+    assert "language" not in t.settings["agent"]["listen"]["provider"]
+
+
+@pytest.mark.parametrize("hotword", [True, 5, ["hey"]])
+def test_non_string_hotword_in_a_config_is_no_hotword(configs_dir, hotword):
+    from common.agent_templates import AgentTemplates
+
+    (configs_dir / "odd-hotword.json").write_text(json.dumps({"id": "odd-hotword", "systemPrompt": "p", "hotword": hotword}))
+    t = AgentTemplates("odd-hotword")
+    assert "HOTWORD" not in t.settings["agent"]["think"]["prompt"]
+
+
 def test_whitespace_hotword_in_a_config_adds_no_hotword_prompt(configs_dir):
     from common.agent_templates import AgentTemplates
 
@@ -99,8 +131,24 @@ def test_no_voice_uses_the_config_voice():
 
 @pytest.fixture
 def no_thread(client_module, monkeypatch):
-    """Start sessions without connecting to Deepgram."""
+    """Start sessions without connecting to Deepgram.
+
+    The worker thread is replaced by one that runs its target synchronously on
+    start(), so the stub has run before the start handler returns.
+    """
     started = []
+
+    class SyncThread:
+        def __init__(self, target, args=(), daemon=None):
+            self._target, self._args = target, args
+
+        def start(self):
+            self._target(*self._args)
+
+        def is_alive(self):
+            return False
+
+    monkeypatch.setattr(client_module, "threading", types.SimpleNamespace(Thread=SyncThread, Event=threading.Event))
     monkeypatch.setattr(client_module, "run_async_voice_agent", lambda agent: started.append(agent))
     return started
 
@@ -124,6 +172,25 @@ def test_api_start_with_a_model_override_names_the_voice_after_it(http, client_m
     res = http.post("/api/start-session", json={"config_id": "dubai-real-estate", "voiceModel": "aura-2-thalia-en"})
     assert res.get_json()["voiceModel"] == "aura-2-thalia-en"
     assert client_module.voice_agent.agent_templates.voiceName == "Thalia"
+
+
+def test_api_start_rejects_a_falsy_config_id(http, no_thread):
+    assert http.post("/api/start-session", json={"config_id": False}).status_code == 400
+    assert http.post("/api/start-session", json={"config_id": ""}).status_code == 400
+    assert no_thread == []
+
+
+def test_api_start_validates_before_the_already_running_check(http, no_thread):
+    assert http.post("/api/start-session", json={}).get_json()["status"] == "started"
+    assert http.post("/api/start-session", json={"voiceName": 7}).status_code == 400
+
+
+def test_api_start_with_the_configured_model_keeps_the_configured_name(http, client_module, configs_dir, no_thread):
+    (configs_dir / "custom-name.json").write_text(
+        json.dumps({"id": "custom-name", "systemPrompt": "p", "voiceModel": "aura-2-pandora-en", "voiceName": "Penny"})
+    )
+    http.post("/api/start-session", json={"config_id": "custom-name", "voiceModel": "aura-2-pandora-en"})
+    assert client_module.voice_agent.agent_templates.voiceName == "Penny"
 
 
 def test_api_start_rejects_path_config_id(http, no_thread):
@@ -224,6 +291,35 @@ def test_stop_during_setup_ends_the_session(client_module, monkeypatch):
     assert agent.finished and not agent.is_running and agent.ws.closed
 
 
+def test_stop_before_the_worker_reaches_run_never_connects(client_module):
+    agent = client_module.VoiceAgent(industry="deepgram", browser_audio=True)
+    agent.stop_requested = True
+
+    async def must_not_connect():
+        raise AssertionError("setup ran after Stop")
+
+    agent.setup = must_not_connect
+    asyncio.run(agent.run())
+    assert agent.finished and agent.ws is None
+
+
+def test_finished_is_set_when_closing_the_socket_fails(client_module):
+    agent = client_module.VoiceAgent(industry="deepgram", browser_audio=True)
+
+    class BrokenClose(_OpenSocket):
+        async def close(self):
+            raise RuntimeError("close failed")
+
+    async def half_setup():
+        agent.ws = BrokenClose()
+        return False
+
+    agent.setup = half_setup
+    with pytest.raises(RuntimeError):
+        asyncio.run(agent.run())
+    assert agent.finished
+
+
 def test_setup_that_opened_the_socket_then_failed_closes_it(client_module):
     agent = client_module.VoiceAgent(industry="deepgram", browser_audio=True)
 
@@ -308,7 +404,7 @@ def test_speak_requests_raw_pcm(http, client_module, live_agent, monkeypatch):
     seen = {}
 
     class Resp:
-        content = b"\x00\x00" * 100
+        content = bytes(range(1, 201))  # distinct nonzero samples, unlike the silence tail
 
         def raise_for_status(self):
             pass

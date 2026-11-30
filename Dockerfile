@@ -10,7 +10,7 @@ WORKDIR /app
 
 # Copy requirements first for better caching
 COPY requirements.txt .
-RUN pip install -r requirements.txt gunicorn eventlet
+RUN pip install -r requirements.txt
 
 # Copy project files
 COPY . .

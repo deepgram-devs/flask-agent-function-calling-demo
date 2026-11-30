@@ -103,11 +103,15 @@ class AgentTemplates:
         cfg = AgentTemplates.load(industry)
         config = cfg or {}
         self.voiceModel = voiceModel or config.get("voiceModel") or VOICE
-        # The config's voiceName names the config's model; an overridden model
+        # The config's voiceName names the config's model; a different model
         # gets a name derived from itself.
         self.voiceName = (
             voiceName
-            or (None if voiceModel else config.get("voiceName"))
+            or (
+                config.get("voiceName")
+                if self.voiceModel == config.get("voiceModel")
+                else None
+            )
             or self._voice_name_from_model(self.voiceModel)
         )
         self.language = language or config.get("language") or "en"
@@ -124,9 +128,10 @@ class AgentTemplates:
             system_prompt = cfg.get("systemPrompt", "")
             greeting = cfg.get("greeting", "Hello, how can I help you today?")
             voice_model = self.voiceModel
-            config_language = cfg.get("language", self.language)
-            # Whitespace-only means no hotword, here and in set_hotword.
-            hotword = (cfg.get("hotword") or "").strip() or None
+            config_language = self.language
+            # A non-string or whitespace-only hotword means none, as in set_hotword.
+            raw_hotword = cfg.get("hotword")
+            hotword = raw_hotword.strip() or None if isinstance(raw_hotword, str) else None
             # Substitute {{agentName}} using the caller-passed voice name/model,
             # not the config default (which would ignore the user's selection)
             agent_name = self.voiceName
@@ -149,12 +154,6 @@ class AgentTemplates:
                 if docs:
                     doc_text = "Available documentation topics: " + ", ".join(docs.keys())
                 system_prompt = DEEPGRAM_PROMPT_TEMPLATE.format(documentation=doc_text)
-
-        # Override voice model and language if explicitly passed by caller
-        if voiceModel:
-            voice_model = voiceModel
-        if language:
-            config_language = language
 
         # Industry-specific or hotword function definitions
         if industry == "citibank":

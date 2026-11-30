@@ -69,3 +69,11 @@ def test_hotword_does_not_match_unrelated_speech():
     result = asyncio.run(agent_functions.check_hotword({"transcript": "what time is it"}))
     assert result["active"] is False
     agent_functions.set_hotword(None)
+
+
+def test_branch_info_carries_the_demo_brand_not_a_real_bank(account):
+    from citibank.business_logic import get_branch_info
+
+    info = get_branch_info()
+    assert info["name"].startswith("Acme Bank")
+    assert "citi" not in str(info).lower()

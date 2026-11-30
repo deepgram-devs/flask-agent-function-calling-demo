@@ -1,4 +1,5 @@
 import random
+import math
 from datetime import datetime, timedelta
 import pathlib
 import json
@@ -259,7 +260,7 @@ def manage_autopay(account_id: str, action: str, amount_type: str = None, fixed_
             fixed_amount = float(fixed_amount)
         except (TypeError, ValueError):
             return {"error": "A fixed autopay amount is required for the fixed amount type."}
-        if fixed_amount <= 0:
+        if not math.isfinite(fixed_amount) or fixed_amount <= 0:
             return {"error": "The fixed autopay amount must be greater than zero."}
     else:
         fixed_amount = None

@@ -39,6 +39,15 @@ def test_autopay_fixed_amount_from_llm_string(account):
     assert result["success"] is True and "$150.00" in result["message"]
 
 
+@pytest.mark.parametrize("amount", ["NaN", "inf", "-5", "0"])
+def test_autopay_fixed_amount_must_be_finite_and_positive(account, amount):
+    from citibank.business_logic import manage_autopay
+
+    before = dict(account["autopay"])
+    assert "error" in manage_autopay(account["id"], "enroll", "fixed", amount)
+    assert account["autopay"] == before
+
+
 def test_autopay_unknown_amount_type_is_refused(account):
     from citibank.business_logic import manage_autopay
 

@@ -101,9 +101,16 @@ class AgentTemplates:
         # Any value the caller passes wins, including aura-2-thalia-en and "en".
         self.industry = industry
         cfg = AgentTemplates.load(industry)
-        self.voiceModel = voiceModel or (cfg or {}).get("voiceModel") or VOICE
-        self.voiceName = voiceName if voiceName else self._voice_name_from_model(self.voiceModel)
-        self.language = language or "en"
+        config = cfg or {}
+        self.voiceModel = voiceModel or config.get("voiceModel") or VOICE
+        # The config's voiceName names the config's model; an overridden model
+        # gets a name derived from itself.
+        self.voiceName = (
+            voiceName
+            or (None if voiceModel else config.get("voiceName"))
+            or self._voice_name_from_model(self.voiceModel)
+        )
+        self.language = language or config.get("language") or "en"
 
         self.voice_agent_url = VOICE_AGENT_URL
         self.user_audio_sample_rate = USER_AUDIO_SAMPLE_RATE
@@ -118,7 +125,8 @@ class AgentTemplates:
             greeting = cfg.get("greeting", "Hello, how can I help you today?")
             voice_model = self.voiceModel
             config_language = cfg.get("language", self.language)
-            hotword = cfg.get("hotword")
+            # Whitespace-only means no hotword, here and in set_hotword.
+            hotword = (cfg.get("hotword") or "").strip() or None
             # Substitute {{agentName}} using the caller-passed voice name/model,
             # not the config default (which would ignore the user's selection)
             agent_name = self.voiceName

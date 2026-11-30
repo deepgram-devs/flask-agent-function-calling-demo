@@ -62,8 +62,28 @@ def test_load_all_sorts_mixed_id_types(configs_dir):
 def test_explicit_default_voice_overrides_the_config_voice():
     from common.agent_templates import AgentTemplates
 
-    t = AgentTemplates("citibank", voiceModel="aura-2-thalia-en", language="en")
+    t = AgentTemplates("citibank", voiceModel="aura-2-thalia-en")
     assert t.settings["agent"]["speak"]["provider"]["model"] == "aura-2-thalia-en"
+    assert t.voiceName == "Thalia"  # named after the overriding model, not the config's Asteria
+
+
+def test_explicit_english_overrides_a_non_english_config():
+    from common.agent_templates import AgentTemplates
+
+    assert AgentTemplates("bpo-tagalog").language == "tl"
+    t = AgentTemplates("bpo-tagalog", language="en")
+    assert t.settings["agent"]["language"] == "en"
+    assert "language" not in t.settings["agent"]["listen"]["provider"]
+
+
+def test_whitespace_hotword_in_a_config_adds_no_hotword_prompt(configs_dir):
+    from common.agent_templates import AgentTemplates
+
+    (configs_dir / "blank-hotword.json").write_text(json.dumps({"id": "blank-hotword", "systemPrompt": "p", "hotword": "   "}))
+    t = AgentTemplates("blank-hotword")
+    assert "HOTWORD" not in t.settings["agent"]["think"]["prompt"]
+    names = [f["name"] for f in t.settings["agent"]["think"]["functions"]]
+    assert "check_hotword" not in names
 
 
 def test_no_voice_uses_the_config_voice():
@@ -81,13 +101,29 @@ def test_no_voice_uses_the_config_voice():
 def no_thread(client_module, monkeypatch):
     """Start sessions without connecting to Deepgram."""
     started = []
-    monkeypatch.setattr(client_module, "run_async_voice_agent", lambda: started.append(True))
+    monkeypatch.setattr(client_module, "run_async_voice_agent", lambda agent: started.append(agent))
     return started
 
 
 def test_api_start_rejects_non_object_body(http, no_thread):
     assert http.post("/api/start-session", json=[1, 2]).status_code == 400
     assert no_thread == []
+
+
+def test_api_start_rejects_malformed_json(http, no_thread):
+    res = http.post("/api/start-session", data="{not json", content_type="application/json")
+    assert res.status_code == 400 and no_thread == []
+
+
+def test_api_start_rejects_non_string_fields(http, no_thread):
+    assert http.post("/api/start-session", json={"voiceName": 7}).status_code == 400
+    assert no_thread == []
+
+
+def test_api_start_with_a_model_override_names_the_voice_after_it(http, client_module, no_thread):
+    res = http.post("/api/start-session", json={"config_id": "dubai-real-estate", "voiceModel": "aura-2-thalia-en"})
+    assert res.get_json()["voiceModel"] == "aura-2-thalia-en"
+    assert client_module.voice_agent.agent_templates.voiceName == "Thalia"
 
 
 def test_api_start_rejects_path_config_id(http, no_thread):
@@ -105,9 +141,11 @@ def test_finished_session_does_not_block_a_new_start(http, client_module, no_thr
 def test_owner_disconnect_stops_the_session(client_module, no_thread):
     sc = client_module.socketio.test_client(client_module.app)
     sc.emit("start_voice_agent", {"config_id": "deepgram", "browserAudio": True})
-    assert client_module.voice_agent is not None
+    agent = client_module.voice_agent
+    assert agent is not None and no_thread == [agent]
     sc.disconnect()
     assert client_module.voice_agent is None
+    assert agent.stop_requested and not agent.is_running
 
 
 def test_other_visitor_disconnect_leaves_the_session(client_module, no_thread):
@@ -153,6 +191,70 @@ def test_run_ends_when_upstream_closes(client_module):
     assert agent.finished and not agent.is_running and agent.ws.closed
 
 
+class _OpenSocket:
+    """An upstream that stays open and silent, like a live agent socket."""
+
+    closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        await asyncio.Event().wait()  # never yields a message
+
+    async def send(self, _data):
+        pass
+
+    async def close(self):
+        self.closed = True
+
+
+def test_stop_during_setup_ends_the_session(client_module, monkeypatch):
+    """Stop while the socket is still opening must not be overwritten by run()."""
+    agent = client_module.VoiceAgent(industry="deepgram", browser_audio=True)
+    monkeypatch.setattr(client_module, "voice_agent", agent)
+
+    async def slow_setup():
+        agent.ws = _OpenSocket()
+        client_module._stop_session()  # the user clicks Stop mid-connect
+        return True
+
+    agent.setup = slow_setup
+    asyncio.run(asyncio.wait_for(agent.run(), timeout=2))
+    assert agent.finished and not agent.is_running and agent.ws.closed
+
+
+def test_setup_that_opened_the_socket_then_failed_closes_it(client_module):
+    agent = client_module.VoiceAgent(industry="deepgram", browser_audio=True)
+
+    async def half_setup():
+        agent.ws = _OpenSocket()
+        return False
+
+    agent.setup = half_setup
+    asyncio.run(agent.run())
+    assert agent.finished and agent.ws.closed
+
+
+def test_worker_that_fails_before_run_still_frees_the_slot(client_module, monkeypatch):
+    agent = client_module.VoiceAgent(industry="deepgram", browser_audio=True)
+
+    def broken_set_loop(_loop):
+        raise RuntimeError("loop bootstrap failed")
+
+    agent.set_loop = broken_set_loop
+    client_module.run_async_voice_agent(agent)
+    assert agent.finished
+
+
+def test_stop_for_a_replaced_agent_leaves_the_new_one(client_module, monkeypatch):
+    old = client_module.VoiceAgent(industry="deepgram", browser_audio=True)
+    new = client_module.VoiceAgent(industry="deepgram", browser_audio=True)
+    monkeypatch.setattr(client_module, "voice_agent", new)
+    assert client_module._stop_session(expected=old) is False
+    assert client_module.voice_agent is new and not new.stop_requested
+
+
 def test_failed_setup_marks_the_session_finished(client_module):
     agent = client_module.VoiceAgent(industry="deepgram", browser_audio=True)
 
@@ -178,6 +280,8 @@ def test_audio_rate_given_as_string_is_used(client_module, monkeypatch):
     client_module.handle_audio_data({"audio": b"\x00\x01" * 10, "sampleRate": "48000"})
     assert calls == [48000]
     assert agent.ratecv_state == ("state",)
+    client_module.handle_audio_data({"audio": b"\x00\x01" * 10, "sampleRate": "Infinity"})
+    assert calls == [48000, 44100]
 
 
 # --- /api/speak and /api/conversation -----------------------------------------
@@ -213,11 +317,21 @@ def test_speak_requests_raw_pcm(http, client_module, live_agent, monkeypatch):
         seen.update(kwargs["params"])
         return Resp()
 
+    queued = []
+
+    class RecordingQueue:
+        async def put(self, chunk):
+            queued.append(chunk)
+
+    live_agent.mic_audio_queue = RecordingQueue()
     monkeypatch.setattr(client_module.requests, "post", fake_post)
-    monkeypatch.setattr(client_module.asyncio, "run_coroutine_threadsafe", lambda coro, loop: coro.close())
+    monkeypatch.setattr(client_module.asyncio, "run_coroutine_threadsafe", lambda coro, loop: asyncio.run(coro))
     res = http.post("/api/speak", json={"text": "hello"})
     assert res.status_code == 200
     assert seen["container"] == "none" and seen["encoding"] == "linear16"
+    injected = b"".join(queued)
+    assert injected.startswith(Resp.content)  # the TTS bytes go in as-is, no header stripped or added
+    assert injected[len(Resp.content):] == b"\x00" * (16000 * 2 * 800 // 1000)
 
 
 @pytest.mark.parametrize("body", [None, [], {"text": ""}, {"text": "   "}, {"text": 5}])

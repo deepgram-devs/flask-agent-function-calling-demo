@@ -70,6 +70,10 @@ class VoiceAgent:
         self.owner_sid = None
         self.ratecv_state = None  # audioop.ratecv state for this session's mic stream
         self.first_chunk_logged = False
+        # Set by _stop_session. Checked once setup has connected, so a Stop that
+        # arrives while the socket is still opening ends the session instead of
+        # being overwritten by is_running = True.
+        self.stop_requested = False
         self.agent_templates = AgentTemplates(
             industry, voiceModel, voiceName, language=language
         )
@@ -396,7 +400,7 @@ class VoiceAgent:
 
     async def run(self):
         try:
-            if not await self.setup():
+            if not await self.setup() or self.stop_requested:
                 return
 
             self.is_running = True
@@ -425,9 +429,11 @@ class VoiceAgent:
             finally:
                 self.is_running = False
                 self.cleanup()
-                if self.ws:
-                    await self.ws.close()
         finally:
+            # Also reached when setup opened the socket and then failed, or when
+            # Stop arrived during setup.
+            if self.ws:
+                await self.ws.close()
             self.finished = True
 
 
@@ -650,6 +656,8 @@ def create_config():
     # The builder form only carries some fields. Keep the rest (ElevenLabs
     # provider settings, functions, voiceName) from the config being edited.
     existing = AgentTemplates.load(data["id"]) or {}
+    if data.get("voiceModel") != existing.get("voiceModel") and "voiceName" not in data:
+        existing.pop("voiceName", None)  # it named the old model's voice
     config = AgentTemplates.save({**existing, **data})
     return jsonify(config), 201
 
@@ -737,7 +745,9 @@ voice_agent = None
 voice_agent_thread = None
 
 
-def run_async_voice_agent():
+def run_async_voice_agent(voice_agent):
+    """Run one agent's session to completion. Takes the agent rather than
+    reading the global, which a Stop and a new Start may already have swapped."""
     try:
         # Use the default (non-eventlet-patched) policy to get a clean asyncio loop,
         # avoiding "event loop already running" conflicts with the eventlet hub.
@@ -773,6 +783,10 @@ def run_async_voice_agent():
                 loop.close()
     except Exception as e:
         logger.error(f"Error in voice agent thread setup: {e}")
+    finally:
+        # run() sets this too; this covers a loop that failed before run() began,
+        # which would otherwise block every later Start.
+        voice_agent.finished = True
 
 
 class SessionRequestError(ValueError):
@@ -806,11 +820,15 @@ def _start_session(data, browser_audio, owner_sid=None):
     if not AgentTemplates.is_valid_id(config_id):
         raise SessionRequestError(f"invalid config_id: {config_id!r}")
 
-    # Load the full config from JSON if available, then allow per-call overrides
-    cfg = AgentTemplates.load(config_id) or {}
-    voiceModel = data.get("voiceModel") or cfg.get("voiceModel", "aura-2-thalia-en")
-    voiceName = data.get("voiceName") or cfg.get("voiceName", "")
-    language = data.get("language") or cfg.get("language", "en")
+    for field in ("voiceModel", "voiceName", "language", "inputDeviceId", "outputDeviceId"):
+        if data.get(field) is not None and not isinstance(data[field], str):
+            raise SessionRequestError(f"{field} must be a string")
+
+    # Empty means "the config's": AgentTemplates resolves model, name and
+    # language from the config, and derives the name from an overridden model.
+    voiceModel = data.get("voiceModel") or None
+    voiceName = data.get("voiceName") or ""
+    language = data.get("language") or None
 
     # Auto-regenerate Citibank mock data on each session start
     if config_id == "citibank":
@@ -828,20 +846,26 @@ def _start_session(data, browser_audio, owner_sid=None):
     agent.output_device_id = data.get("outputDeviceId")
     agent.owner_sid = owner_sid
     voice_agent = agent
-    # Start the voice agent in a native OS thread to isolate asyncio from eventlet
-    t = threading.Thread(target=run_async_voice_agent, daemon=True)
+    # Run the session's asyncio loop on its own thread, apart from the Socket.IO handlers
+    t = threading.Thread(target=run_async_voice_agent, args=(agent,), daemon=True)
     voice_agent_thread = t
     t.start()
-    logger.info(f"Session started: config={config_id}, model={voiceModel}")
+    logger.info(
+        f"Session started: config={config_id}, model={agent.agent_templates.voiceModel}"
+    )
     return agent
 
 
-def _stop_session():
-    """Stop the active session, if any. Returns True when there was one."""
+def _stop_session(expected=None):
+    """Stop the active session, if any. Returns True when there was one.
+
+    With expected, stop only if that agent is still the active one.
+    """
     global voice_agent
     agent = voice_agent
-    if agent is None:
+    if agent is None or (expected is not None and agent is not expected):
         return False
+    agent.stop_requested = True
     agent.is_running = False
     if agent.loop and not agent.loop.is_closed():
         try:
@@ -882,7 +906,7 @@ def handle_disconnect(*_args):
     agent = voice_agent
     if agent is not None and agent.owner_sid == request.sid:
         logger.info("The browser that started the session disconnected; stopping it")
-        _stop_session()
+        _stop_session(expected=agent)
 
 
 @socketio.on("audio_data")
@@ -927,7 +951,7 @@ def handle_audio_data(data):
                     original_len = len(audio_bytes)
                     try:
                         original_rate = int(float(sample_rate))
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         original_rate = 44100
                     if original_rate <= 0:
                         original_rate = 44100
@@ -985,9 +1009,12 @@ def api_start_session():
     Body (all optional): {"config_id": "deepgram", "voiceModel": "aura-2-thalia-en", "language": "en"}
     Returns: {"status": "started", ...}, {"status": "already_running"}, or 400.
     """
+    data = request.get_json(silent=True)
+    if data is None and request.get_data():
+        return jsonify({"error": "body must be JSON"}), 400
     try:
         # browser_audio=True so no PyAudio/microphone is required
-        agent = _start_session(request.get_json(silent=True), browser_audio=True)
+        agent = _start_session(data, browser_audio=True)
     except SessionRequestError as e:
         return jsonify({"error": str(e)}), 400
     if agent is None:

@@ -343,7 +343,7 @@
       const form = document.getElementById('builder-form');
       builderSession++;
       builderReturnTo = existingConfig
-        ? `#demo-selector [data-config-id="${existingConfig.id}"] .edit-config-btn`
+        ? `#demo-selector [data-config-id="${CSS.escape(String(existingConfig.id))}"] .edit-config-btn`
         : '#new-demo-btn';
       form.reset();
       if (existingConfig) {
@@ -414,8 +414,12 @@
       if (res.ok) {
         // Re-render first so focus can return to the new Edit button, and close
         // only the builder this save came from, not one opened since.
-        await loadConfigs();
-        if (session === builderSession) closeBuilder();
+        // The save succeeded: close this builder even if the refresh fails
+        try {
+          await loadConfigs();
+        } finally {
+          if (session === builderSession) closeBuilder();
+        }
       } else {
         alert('Failed to save demo config.');
       }

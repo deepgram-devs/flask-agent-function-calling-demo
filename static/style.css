@@ -688,8 +688,10 @@ textarea {
 /* ── Narrower screens ────────────────────────────────────── */
 
 /* Tablets: the side column moves under the conversation, so both keep a usable width.
-   Short screens of any width use the stacked phone layout below instead. */
-@media (720px <= width < 1200px) and (height >= 560px) {
+   Short screens of any width use the stacked phone layout below instead.
+   DO NOT write these as range syntax or with "or": Safari before 16.4 drops the
+   whole rule. The .98 bounds leave no gap for fractional (zoomed) viewports. */
+@media (min-width: 720px) and (max-width: 1199.98px) and (min-height: 560px) {
   .app {
     display: grid;
     grid-template-columns: 17rem minmax(0, 1fr);
@@ -719,7 +721,7 @@ textarea {
 }
 
 /* Phones and short screens: one column that scrolls; the stage sits above the conversation */
-@media (width < 720px) or (height < 560px) {
+@media (max-width: 719.98px), (max-height: 559.98px) {
   body {
     height: auto;
     overflow: auto;

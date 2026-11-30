@@ -1,4 +1,4 @@
-from flask import Flask, render_template, jsonify
+from flask import Flask, render_template, jsonify, request
 from flask_socketio import SocketIO
 import pyaudio
 import asyncio
@@ -18,11 +18,15 @@ from common.agent_templates import AgentTemplates, AGENT_AUDIO_SAMPLE_RATE
 import logging
 from common.business_logic import MOCK_DATA
 from common.log_formatter import CustomFormatter
+from citibank.agent_functions import CITIBANK_FUNCTION_MAP
+from citibank.business_logic import get_citibank_data, regenerate_citibank_data
+
+FUNCTION_MAP = {**FUNCTION_MAP, **CITIBANK_FUNCTION_MAP}
 
 
 # Configure Flask and SocketIO
 app = Flask(__name__, static_folder="./static", static_url_path="/")
-socketio = SocketIO(app)
+socketio = SocketIO(app, cors_allowed_origins="*", allow_upgrades=False)
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -41,9 +45,9 @@ class VoiceAgent:
     def __init__(
         self,
         industry="deepgram",
-        voiceModel="aura-2-thalia-en",
+        voiceModel=None,  # None: the config's voice (see AgentTemplates)
         voiceName="",
-        language="en",
+        language=None,  # None: the config's language
         browser_audio=False,
     ):
         self.mic_audio_queue = asyncio.Queue()
@@ -57,6 +61,19 @@ class VoiceAgent:
         self.output_device_id = None
         self.browser_audio = browser_audio  # For browser microphone input
         self.browser_output = browser_audio  # Use same setting for browser output
+        self.conversation_history = []  # Server-side conversation log for programmatic testing
+        # Set once run() has returned, whether it was stopped, failed setup or
+        # the upstream socket closed. A finished agent no longer blocks Start.
+        self.finished = False
+        # Socket.IO sid of the browser that started this session, so its
+        # disconnect can end the session instead of leaving it billing upstream.
+        self.owner_sid = None
+        self.ratecv_state = None  # audioop.ratecv state for this session's mic stream
+        self.first_chunk_logged = False
+        # Set by _stop_session. Checked once setup has connected, so a Stop that
+        # arrives while the socket is still opening ends the session instead of
+        # being overwritten by is_running = True.
+        self.stop_requested = False
         self.agent_templates = AgentTemplates(
             industry, voiceModel, voiceName, language=language
         )
@@ -214,6 +231,8 @@ class VoiceAgent:
                         elif message_type == "ConversationText":
                             # Emit the conversation text to the client
                             socketio.emit("conversation_update", message_json)
+                            # Also capture server-side for programmatic testing
+                            self.conversation_history.append(message_json)
 
                             if message_json.get("role") == "user":
                                 last_user_message = current_time
@@ -256,7 +275,7 @@ class VoiceAgent:
                                     )
 
                                 # Special handling for functions that need websocket
-                                if function_name in ["agent_filler", "end_call"]:
+                                if function_name in ["agent_filler", "end_call", "transfer_to_representative"]:
                                     result = await func(self.ws, parameters)
 
                                     if function_name == "agent_filler":
@@ -284,7 +303,7 @@ class VoiceAgent:
                                         )
                                         continue
 
-                                    elif function_name == "end_call":
+                                    elif function_name in ["end_call", "transfer_to_representative"]:
                                         # Extract messages
                                         inject_message = result["inject_message"]
                                         function_response = result["function_response"]
@@ -364,27 +383,62 @@ class VoiceAgent:
         except Exception as e:
             logger.error(f"Error in receiver: {e}")
 
+    async def keep_alive(self):
+        """Send KeepAlive messages to prevent Deepgram idle timeout.
+
+        Only used in browser_audio mode (programmatic testing) when no continuous
+        mic stream is present. Sends every 8 seconds per Deepgram docs.
+        """
+        while self.is_running:
+            await asyncio.sleep(8)
+            if self.is_running and self.ws and not self.ws.closed:
+                try:
+                    await self.ws.send(json.dumps({"type": "KeepAlive"}))
+                except Exception as e:
+                    logger.error(f"KeepAlive send failed: {e}")
+                    break
+
     async def run(self):
-        if not await self.setup():
-            return
-
-        self.is_running = True
         try:
-            # Only start the microphone if not using browser audio
-            if not self.browser_audio:
-                stream, audio = await self.start_microphone()
+            if self.stop_requested:
+                return
+            if not await self.setup() or self.stop_requested:
+                return
 
-            await asyncio.gather(
-                self.sender(),
-                self.receiver(),
-            )
-        except Exception as e:
-            logger.error(f"Error in run: {e}")
+            self.is_running = True
+            try:
+                # Only start the microphone if not using browser audio
+                if not self.browser_audio:
+                    stream, audio = await self.start_microphone()
+
+                coros = [self.sender(), self.receiver()]
+                if self.browser_audio:
+                    # Keep-alive prevents idle timeout when no real audio is being injected
+                    coros.append(self.keep_alive())
+
+                # The session is over as soon as any task ends: when Deepgram closes
+                # the socket the receiver returns, and the sender would otherwise
+                # wait on an empty mic queue forever.
+                tasks = [asyncio.ensure_future(c) for c in coros]
+                _, pending = await asyncio.wait(
+                    tasks, return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+            except Exception as e:
+                logger.error(f"Error in run: {e}")
+            finally:
+                self.is_running = False
+                self.cleanup()
         finally:
-            self.is_running = False
-            self.cleanup()
-            if self.ws:
-                await self.ws.close()
+            # Also reached when setup opened the socket and then failed, or when
+            # Stop arrived during setup.
+            try:
+                if self.ws:
+                    await self.ws.close()
+            finally:
+                self.finished = True
 
 
 class Speaker:
@@ -585,8 +639,44 @@ def audio_devices():
 
 @app.route("/industries")
 def get_industries():
-    # Get available industries from AgentTemplates
+    # Return available industries — merges JSON configs with legacy fallback
     return AgentTemplates.get_available_industries()
+
+
+@app.route("/configs", methods=["GET"])
+def get_configs():
+    """Return all demo configs as JSON array."""
+    return jsonify(AgentTemplates.load_all())
+
+
+@app.route("/configs", methods=["POST"])
+def create_config():
+    """Create a new demo config. Body must include 'id' field."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or "id" not in data:
+        return jsonify({"error": "id field required"}), 400
+    if not AgentTemplates.is_valid_id(data["id"]):
+        return jsonify({"error": "id must be letters, digits, '-' or '_'"}), 400
+    # The builder form only carries some fields. Keep the rest (ElevenLabs
+    # provider settings, functions, voiceName) from the config being edited.
+    existing = AgentTemplates.load(data["id"]) or {}
+    if (
+        "voiceModel" in data
+        and data["voiceModel"] != existing.get("voiceModel")
+        and "voiceName" not in data
+    ):
+        existing.pop("voiceName", None)  # it named the old model's voice
+    config = AgentTemplates.save({**existing, **data})
+    return jsonify(config), 201
+
+
+@app.route("/configs/<config_id>", methods=["DELETE"])
+def delete_config(config_id):
+    """Delete a demo config by id."""
+    deleted = AgentTemplates.delete(config_id)
+    if deleted:
+        return jsonify({"deleted": config_id}), 200
+    return jsonify({"error": "not found"}), 404
 
 
 @app.route("/tts-models")
@@ -647,13 +737,29 @@ def get_tts_models():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/citibank/mock-data")
+def citibank_mock_data():
+    return jsonify(get_citibank_data())
+
+
+@app.route("/citibank/regenerate", methods=["POST"])
+def citibank_regenerate():
+    data = regenerate_citibank_data()
+    socketio.emit("citibank_data_updated", data)
+    return jsonify(data)
+
+
 voice_agent = None
+voice_agent_thread = None
 
 
-def run_async_voice_agent():
+def run_async_voice_agent(voice_agent):
+    """Run one agent's session to completion. Takes the agent rather than
+    reading the global, which a Stop and a new Start may already have swapped."""
     try:
-        # Create a new event loop for this thread
-        loop = asyncio.new_event_loop()
+        # Use the default (non-eventlet-patched) policy to get a clean asyncio loop,
+        # avoiding "event loop already running" conflicts with the eventlet hub.
+        loop = asyncio.DefaultEventLoopPolicy().new_event_loop()
         asyncio.set_event_loop(loop)
 
         # Set the loop in the voice agent
@@ -685,57 +791,140 @@ def run_async_voice_agent():
                 loop.close()
     except Exception as e:
         logger.error(f"Error in voice agent thread setup: {e}")
+    finally:
+        # run() sets this too; this covers a loop that failed before run() began,
+        # which would otherwise block every later Start.
+        voice_agent.finished = True
+
+
+class SessionRequestError(ValueError):
+    """A start request the server refuses (bad body or config id)."""
+
+
+def _session_active():
+    return voice_agent is not None and not voice_agent.finished
+
+
+def _start_session(data, browser_audio, owner_sid=None):
+    """Start the one voice agent session. Shared by the Socket.IO start event
+    and POST /api/start-session so both build the session the same way.
+
+    Returns the new VoiceAgent, or None when a session is already active.
+    Raises SessionRequestError for a body that is not an object or a config id
+    that is not a plain slug.
+    """
+    global voice_agent, voice_agent_thread
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise SessionRequestError("body must be a JSON object")
+
+    # Accept config_id (new) or industry (legacy); config_id takes precedence.
+    # Only an absent config_id falls back: a supplied one, null included, must be valid.
+    if "config_id" in data:
+        config_id = data["config_id"]
+    else:
+        config_id = data.get("industry") or "deepgram"
+    if not AgentTemplates.is_valid_id(config_id):
+        raise SessionRequestError(f"invalid config_id: {config_id!r}")
+
+    for field in ("voiceModel", "voiceName", "language", "inputDeviceId", "outputDeviceId"):
+        if data.get(field) is not None and not isinstance(data[field], str):
+            raise SessionRequestError(f"{field} must be a string")
+
+    if _session_active():
+        return None
+    if voice_agent_thread and voice_agent_thread.is_alive():
+        voice_agent_thread.join(timeout=2.0)
+
+    # Empty means "the config's": AgentTemplates resolves model, name and
+    # language from the config, and derives the name from an overridden model.
+    voiceModel = data.get("voiceModel") or None
+    voiceName = data.get("voiceName") or ""
+    language = data.get("language") or None
+
+    # Auto-regenerate Citibank mock data on each session start
+    if config_id == "citibank":
+        new_data = regenerate_citibank_data()
+        socketio.emit("citibank_data_updated", new_data)
+
+    agent = VoiceAgent(
+        industry=config_id,
+        voiceModel=voiceModel,
+        voiceName=voiceName,
+        language=language,
+        browser_audio=browser_audio,
+    )
+    agent.input_device_id = data.get("inputDeviceId")
+    agent.output_device_id = data.get("outputDeviceId")
+    agent.owner_sid = owner_sid
+    voice_agent = agent
+    # Run the session's asyncio loop on its own thread, apart from the Socket.IO handlers
+    t = threading.Thread(target=run_async_voice_agent, args=(agent,), daemon=True)
+    voice_agent_thread = t
+    t.start()
+    logger.info(
+        f"Session started: config={config_id}, model={agent.agent_templates.voiceModel}"
+    )
+    return agent
+
+
+def _stop_session(expected=None):
+    """Stop the active session, if any. Returns True when there was one.
+
+    With expected, stop only if that agent is still the active one.
+    """
+    global voice_agent
+    agent = voice_agent
+    if agent is None or (expected is not None and agent is not expected):
+        return False
+    agent.stop_requested = True
+    agent.is_running = False
+    if agent.loop and not agent.loop.is_closed():
+        try:
+            if agent.ws and not agent.ws.closed:
+                asyncio.run_coroutine_threadsafe(agent.ws.close(), agent.loop)
+            for task in asyncio.all_tasks(agent.loop):
+                agent.loop.call_soon_threadsafe(task.cancel)
+        except Exception as e:
+            logger.error(f"Error stopping voice agent: {e}")
+    voice_agent = None
+    return True
 
 
 @socketio.on("start_voice_agent")
 def handle_start_voice_agent(data=None):
-    global voice_agent
     logger.info(f"Starting voice agent with data: {data}")
-    if voice_agent is None:
-        # Get industry from data or default to deepgram
-        industry = data.get("industry", "deepgram") if data else "deepgram"
-        voiceModel = (
-            data.get("voiceModel", "aura-2-thalia-en") if data else "aura-2-thalia-en"
+    try:
+        agent = _start_session(
+            data,
+            browser_audio=bool(isinstance(data, dict) and data.get("browserAudio")),
+            owner_sid=request.sid,
         )
-        # Get voice name from data or default to empty string, which uses the Model's voice name in the backend
-        voiceName = data.get("voiceName", "") if data else ""
-        # Get language from data or default to en (used in agent config)
-        language = data.get("language", "en") if data else "en"
-        # Check if browser is handling audio capture
-        browser_audio = data.get("browserAudio", False) if data else False
-
-        voice_agent = VoiceAgent(
-            industry=industry,
-            voiceModel=voiceModel,
-            voiceName=voiceName,
-            language=language,
-            browser_audio=browser_audio,
-        )
-        if data:
-            voice_agent.input_device_id = data.get("inputDeviceId")
-            voice_agent.output_device_id = data.get("outputDeviceId")
-        # Start the voice agent in a native OS thread to isolate asyncio from eventlet
-        threading.Thread(target=run_async_voice_agent, daemon=True).start()
+    except SessionRequestError as e:
+        logger.error(f"Refused to start voice agent: {e}")
+        return
+    if agent is None:
+        logger.info("A voice agent session is already active; start ignored")
 
 
 @socketio.on("stop_voice_agent")
 def handle_stop_voice_agent():
-    global voice_agent
-    if voice_agent:
-        voice_agent.is_running = False
-        if voice_agent.loop and not voice_agent.loop.is_closed():
-            try:
-                # Cancel all running tasks
-                for task in asyncio.all_tasks(voice_agent.loop):
-                    task.cancel()
-            except Exception as e:
-                logger.error(f"Error stopping voice agent: {e}")
-        voice_agent = None
+    _stop_session()
+
+
+@socketio.on("disconnect")
+def handle_disconnect(*_args):
+    # A closed tab or reload must not leave its session running upstream.
+    agent = voice_agent
+    if agent is not None and agent.owner_sid == request.sid:
+        logger.info("The browser that started the session disconnected; stopping it")
+        _stop_session(expected=agent)
 
 
 @socketio.on("audio_data")
 def handle_audio_data(data):
-    global voice_agent
+    voice_agent = globals()["voice_agent"]  # one stable reference for this chunk
     if voice_agent and voice_agent.is_running and voice_agent.browser_audio:
         try:
             # Get the audio buffer and sample rate
@@ -751,16 +940,6 @@ def handle_audio_data(data):
                     if isinstance(audio_buffer, memoryview):
                         # Convert memoryview to bytes
                         audio_bytes = audio_buffer.tobytes()
-
-                        # Log detailed info about the first chunk
-                        if not hasattr(handle_audio_data, "first_log_done"):
-                            import numpy as np
-
-                            # Peek at the data to verify it's in the right format
-                            int16_peek = np.frombuffer(
-                                audio_buffer[:20], dtype=np.int16
-                            )
-                            logger.info(f"First few samples: {int16_peek}")
                     elif isinstance(audio_buffer, bytes):
                         # Already bytes, use directly
                         audio_bytes = audio_buffer
@@ -783,21 +962,23 @@ def handle_audio_data(data):
 
                     # Resample to 16k if needed (server-side fallback)
                     original_len = len(audio_bytes)
-                    original_rate = (
-                        int(sample_rate)
-                        if isinstance(sample_rate, (int, float))
-                        else 44100
-                    )
+                    try:
+                        original_rate = int(float(sample_rate))
+                    except (TypeError, ValueError, OverflowError):
+                        original_rate = 44100
+                    if original_rate <= 0:
+                        original_rate = 44100
                     resampled = False
                     if original_rate != 16000:
                         try:
-                            prev_state = getattr(
-                                handle_audio_data, "_ratecv_state", None
+                            audio_bytes, voice_agent.ratecv_state = audioop.ratecv(
+                                audio_bytes,
+                                2,
+                                1,
+                                original_rate,
+                                16000,
+                                voice_agent.ratecv_state,
                             )
-                            audio_bytes, state = audioop.ratecv(
-                                audio_bytes, 2, 1, original_rate, 16000, prev_state
-                            )
-                            handle_audio_data._ratecv_state = state
                             sample_rate = 16000
                             resampled = True
                         except Exception as e:
@@ -806,11 +987,11 @@ def handle_audio_data(data):
                             )
 
                     # Log the first time we receive audio data
-                    if not hasattr(handle_audio_data, "first_log_done"):
+                    if not voice_agent.first_chunk_logged:
                         logger.info(
                             f"Received first browser audio chunk: in_len={original_len} bytes, in_rate={original_rate}Hz, out_len={len(audio_bytes)} bytes, out_rate={sample_rate}Hz, resampled={resampled}"
                         )
-                        handle_audio_data.first_log_done = True
+                        voice_agent.first_chunk_logged = True
 
                     # Put the audio data in the queue for processing
                     if voice_agent.loop and not voice_agent.loop.is_closed():
@@ -827,6 +1008,141 @@ def handle_audio_data(data):
                     logger.error(traceback.format_exc())
         except Exception as e:
             logger.error(f"Error processing browser audio data: {e}")
+
+
+# Longest text /api/speak will synthesize in one call, to bound the TTS spend
+# of one anonymous request.
+MAX_SPEAK_CHARS = 2000
+
+
+@app.route("/api/start-session", methods=["POST"])
+def api_start_session():
+    """Start a voice agent session programmatically (no browser required).
+
+    Body (all optional): {"config_id": "deepgram", "voiceModel": "aura-2-thalia-en", "language": "en"}
+    Returns: {"status": "started", ...}, {"status": "already_running"}, or 400.
+    """
+    data = request.get_json(silent=True)
+    if data is None and request.get_data():
+        return jsonify({"error": "body must be JSON"}), 400
+    try:
+        # browser_audio=True so no PyAudio/microphone is required
+        agent = _start_session(data, browser_audio=True)
+    except SessionRequestError as e:
+        return jsonify({"error": str(e)}), 400
+    if agent is None:
+        return jsonify({"status": "already_running"})
+    return jsonify(
+        {
+            "status": "started",
+            "config_id": agent.agent_templates.industry,
+            "voiceModel": agent.agent_templates.voiceModel,
+        }
+    )
+
+
+@app.route("/api/stop-session", methods=["POST"])
+def api_stop_session():
+    """Stop the active voice agent session."""
+    if not _stop_session():
+        return jsonify({"status": "not_running"})
+    return jsonify({"status": "stopped"})
+
+
+@app.route("/api/agent-status")
+def api_agent_status():
+    """Return whether a voice agent session is currently active."""
+    agent = voice_agent
+    active = agent is not None and agent.is_running
+    return jsonify({
+        "active": active,
+        "conversation_count": len(agent.conversation_history) if active else 0,
+    })
+
+
+@app.route("/api/speak", methods=["POST"])
+def api_speak():
+    """Convert text to audio via Deepgram TTS and inject into the active voice agent session.
+
+    Body: {"text": "Hello", "model": "aura-2-asteria-en"}
+    Returns: {"status": "ok", "bytes_injected": N}
+    """
+    agent = voice_agent  # one stable reference: a stop or restart may swap the global
+    if not agent or not agent.is_running:
+        return jsonify({"error": "No active voice agent session"}), 400
+    loop = agent.loop
+    if not loop or loop.is_closed():
+        return jsonify({"error": "Voice agent event loop not available"}), 400
+
+    data = request.get_json(silent=True)
+    text = data.get("text") if isinstance(data, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return jsonify({"error": "text field required"}), 400
+    if len(text) > MAX_SPEAK_CHARS:
+        return jsonify({"error": f"text longer than {MAX_SPEAK_CHARS} characters"}), 400
+    model = data.get("model") or "aura-2-asteria-en"
+    api_key = os.environ.get("DEEPGRAM_API_KEY")
+
+    # Request raw linear16 at 16kHz, the same format the mic sends. container=none
+    # matters: linear16 otherwise arrives as WAV, whose 44-byte header would be
+    # injected as audio.
+    try:
+        tts_response = requests.post(
+            "https://api.deepgram.com/v1/speak",
+            headers={
+                "Authorization": f"Token {api_key}",
+                "Content-Type": "application/json",
+            },
+            params={
+                "model": model,
+                "encoding": "linear16",
+                "sample_rate": "16000",
+                "container": "none",
+            },
+            json={"text": text},
+            timeout=30,
+        )
+        tts_response.raise_for_status()
+    except Exception as e:
+        logger.error(f"TTS request failed: {e}")
+        return jsonify({"error": f"TTS failed: {str(e)}"}), 500
+
+    audio_bytes = tts_response.content
+    chunk_size = 3200  # 100ms of linear16 16kHz audio (1600 samples * 2 bytes)
+
+    # Append 800ms of silence so VAD detects end-of-utterance after the speech
+    silence_duration_ms = 800
+    silence_bytes = b"\x00" * (16000 * 2 * silence_duration_ms // 1000)
+    audio_with_silence = audio_bytes + silence_bytes
+
+    chunks_sent = 0
+    try:
+        for i in range(0, len(audio_with_silence), chunk_size):
+            chunk = audio_with_silence[i : i + chunk_size]
+            asyncio.run_coroutine_threadsafe(agent.mic_audio_queue.put(chunk), loop)
+            chunks_sent += 1
+    except RuntimeError as e:  # the session's loop closed while we were injecting
+        return jsonify({"error": f"Session ended during injection: {e}"}), 409
+
+    logger.info(f"Injected {len(audio_bytes)} bytes + {silence_duration_ms}ms silence ({chunks_sent} chunks) for: {text!r}")
+    return jsonify({"status": "ok", "bytes_injected": len(audio_bytes), "chunks": chunks_sent})
+
+
+@app.route("/api/conversation")
+def api_conversation():
+    """Return the conversation history for the current session.
+
+    Query param: ?since=N to get only entries after index N (for polling).
+    Returns: [{"type": "ConversationText", "role": "user"|"assistant", "content": "..."}]
+    """
+    agent = voice_agent
+    try:
+        since = int(request.args.get("since", 0))
+    except ValueError:
+        return jsonify({"error": "since must be an integer"}), 400
+    if not agent:
+        return jsonify([])
+    return jsonify(agent.conversation_history[max(since, 0):])
 
 
 if __name__ == "__main__":

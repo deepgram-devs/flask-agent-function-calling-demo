@@ -117,6 +117,31 @@ DEEPGRAM_API_KEY=<your-key-here>
 
 2. Use headphones to prevent audio feedback (the agent hearing itself).
 
+### Driving a session without a browser
+
+The server exposes JSON endpoints that run the same session the page does, so a
+script (or an agent) can test a demo end to end:
+
+```bash
+curl -X POST localhost:5000/api/start-session -H 'content-type: application/json' -d '{"config_id": "citibank"}'
+curl -X POST localhost:5000/api/speak -H 'content-type: application/json' -d '{"text": "What are your branch hours?"}'
+curl 'localhost:5000/api/conversation?since=0'
+curl -X POST localhost:5000/api/stop-session
+```
+
+`/api/speak` synthesizes the text with Aura and feeds it to the agent as caller audio
+(at most 2000 characters per call). There is one session per server: a second start
+returns `already_running`.
+
+## Tests
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest tests
+```
+
+The tests stub PyAudio and never reach Deepgram, so they need no key or audio device.
+
 ## Example Interactions
 
 The voice agent handles natural conversations like:

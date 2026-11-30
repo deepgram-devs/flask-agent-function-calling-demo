@@ -690,8 +690,11 @@ textarea {
 /* Tablets: the side column moves under the conversation, so both keep a usable width.
    Short screens of any width use the stacked phone layout below instead.
    DO NOT write these as range syntax or with "or": Safari before 16.4 drops the
-   whole rule. The .98 bounds leave no gap for fractional (zoomed) viewports. */
-@media (min-width: 720px) and (max-width: 1199.98px) and (min-height: 560px) {
+   whole rule. DO NOT use max-width/max-height bounds either: a zoomed viewport can
+   be fractional (719.99px) and fall between two rules. "not all and" is the exact
+   complement of a min- query, so the three layouts tile every viewport. */
+@media not all and (min-width: 1200px) {
+@media (min-width: 720px) and (min-height: 560px) {
   .app {
     display: grid;
     grid-template-columns: 17rem minmax(0, 1fr);
@@ -719,9 +722,10 @@ textarea {
     margin: 1rem 0;
   }
 }
+}
 
 /* Phones and short screens: one column that scrolls; the stage sits above the conversation */
-@media (max-width: 719.98px), (max-height: 559.98px) {
+@media not all and (min-width: 720px) and (min-height: 560px) {
   body {
     height: auto;
     overflow: auto;

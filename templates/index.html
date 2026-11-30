@@ -1,157 +1,108 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Deepgram Voice Agent Demo</title>
-
-  <!-- Deepgram Design System -->
-  <link rel="stylesheet" href="https://unpkg.com/@deepgram/styles/dist/deepgram.css">
-  <!-- Font Awesome -->
+  <title>Deepgram voice agent demo</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='vdui/logos/deepgram-favicon.svg') }}">
+  <!-- Deepgram brand UI kit, no-build path (static/vdui/README.md) -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='vdui/brand.css') }}">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
-  <!-- Local overrides -->
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-
-  <style>
-    :root { color-scheme: dark; }
-
-    .dg-columns {
-      display: flex !important;
-    }
-    .dg-columns__main {
-      flex: 1 1 0 !important;
-      min-width: 30% !important;
-    }
-    #left-panel {
-      transition: width 0.25s ease;
-      flex-shrink: 0;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden !important;
-    }
-    #left-panel.collapsed {
-      width: 40px !important;
-      min-width: 40px !important;
-    }
-    #left-panel.collapsed #left-panel-content {
-      display: none;
-    }
-    #left-toggle {
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      padding: 0.5rem;
-      background: none;
-      border: none;
-      cursor: pointer;
-      color: var(--dg-color-text-muted);
-      flex-shrink: 0;
-      width: 100%;
-    }
-    #left-toggle:hover { color: var(--dg-color-text); }
-    #left-panel.collapsed #left-toggle {
-      justify-content: center;
-    }
-  </style>
+  <script>
+    // Apply the saved theme before first paint so the page does not flash.
+    if (localStorage.getItem('theme') === 'light') document.documentElement.dataset.theme = 'light';
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+  <script src="{{ url_for('static', filename='vdui/ring-element/deepgram-voice-ring.js') }}"></script>
 </head>
 <body>
 
-  <!-- SocketIO client -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+  <div class="app">
 
-  <div class="dg-columns" style="height: 100vh; overflow: hidden;">
-
-    <!-- LEFT PANEL: Demo selector + controls -->
-    <aside class="dg-columns__aside" id="left-panel" style="border-right: 1px solid var(--dg-color-border);">
-      <button id="left-toggle" onclick="toggleLeftPanel()" title="Toggle panel">
-        <i id="left-toggle-icon" class="fa fa-chevron-left"></i>
+    <!-- LEFT PANEL: the stage. Demo selector + controls -->
+    <aside class="sidebar stage-glow" id="left-panel">
+      <button id="left-toggle" class="rail-toggle" onclick="toggleLeftPanel()" title="Collapse panel" aria-expanded="true" aria-controls="left-panel-content">
+        <i id="left-toggle-icon" class="fa fa-chevron-left" aria-hidden="true"></i>
       </button>
-      <div id="left-panel-content" style="overflow-y: auto; flex: 1; padding: 0 1rem 1rem;">
-        <div class="dg-page-heading">
-          <h1 class="dg-page-heading__title">Voice Agent Demo</h1>
-          <p class="dg-page-heading__subtitle">Select a demo to begin</p>
-        </div>
+      <div id="left-panel-content" class="sidebar-content">
+        <header class="brand">
+          <img class="brand-logo" src="{{ url_for('static', filename='vdui/logos/deepgram.svg') }}" alt="Deepgram">
+          <p class="label brand-kicker">Voice agent demo</p>
+        </header>
 
-        <!-- Demo selector grid -->
-        <div id="demo-selector" style="display: grid; grid-template-columns: 1fr; gap: 0.75rem; margin-top: 1rem;">
-          <!-- Cards injected by JS from GET /configs -->
-          <div class="dg-spinner" id="configs-loading"></div>
-        </div>
+        <deepgram-voice-ring id="ring" class="ring" state="listening" aria-hidden="true"></deepgram-voice-ring>
 
-        <!-- New Demo button -->
-        <button class="dg-btn dg-btn--secondary" style="width: 100%; margin-top: 1rem;" id="new-demo-btn">
-          <i class="fa fa-plus"></i> New Demo
+        <button class="cta label" id="start-btn">
+          <i class="fa fa-microphone" aria-hidden="true"></i> Start session
         </button>
+        <div class="status" id="status-indicator" data-status="idle" role="status" aria-live="polite">Ready</div>
 
-        <hr style="border-color: var(--dg-color-border); margin: 1.5rem 0;">
-
-        <!-- Voice / Language selects (hidden — set automatically from config) -->
-        <div class="dg-form-field" style="display: none;">
-          <label class="dg-form-field__label">Language</label>
-          <select class="dg-select" id="language-select">
-            <option value="en-US">English (US)</option>
-            <option value="en-PH">English (Philippines)</option>
-            <option value="tl">Tagalog</option>
-            <option value="ar">Arabic</option>
-          </select>
-        </div>
-
-        <div class="dg-form-field" style="display: none; margin-top: 0.75rem;">
-          <label class="dg-form-field__label">Voice Model</label>
-          <select class="dg-select" id="voice-model-select">
-            <!-- Populated from /tts-models -->
-          </select>
-        </div>
-
-        <div class="dg-form-field" style="margin-top: 0.75rem;">
-          <label class="dg-form-field__label">Input Device</label>
-          <select class="dg-select" id="inputDevice">
-            <option value="default">Default Device</option>
-          </select>
-        </div>
-
-        <hr style="border-color: var(--dg-color-border); margin: 1.5rem 0;">
-
-        <!-- Start/Stop button -->
-        <div style="text-align: center;">
-          <div class="dg-status" id="status-indicator" data-status="idle">Ready</div>
-          <button class="dg-btn dg-btn--primary" id="start-btn" style="margin-top: 1rem; width: 100%; font-size: 1.1rem; padding: 0.875rem;">
-            <i class="fa fa-microphone"></i> Start Session
+        <section class="side-panel glass">
+          <p class="label side-label">Demos</p>
+          <!-- Cards injected by JS from GET /configs -->
+          <div id="demo-selector" class="demo-list">
+            <div class="spinner" id="configs-loading" aria-label="Loading demos"></div>
+          </div>
+          <button class="pill-button label" id="new-demo-btn">
+            <i class="fa fa-plus" aria-hidden="true"></i> New demo
           </button>
-        </div>
-      </div> <!-- end #left-panel-content -->
+        </section>
+
+        <section class="side-panel glass">
+          <!-- Voice / language selects (hidden: set automatically from the config) -->
+          <div class="field" hidden>
+            <label class="label" for="language-select">Language</label>
+            <select id="language-select">
+              <option value="en">English (en)</option>
+            </select>
+          </div>
+          <div class="field" hidden>
+            <label class="label" for="voice-model-select">Voice model</label>
+            <select id="voice-model-select">
+              <!-- Populated from /tts-models -->
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="inputDevice">Input device</label>
+            <select id="inputDevice">
+              <option value="default">Default device</option>
+            </select>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" id="theme-toggle" checked>
+            <span>Dark mode</span>
+          </label>
+        </section>
+      </div>
     </aside>
 
-    <!-- CENTER PANEL: Conversation transcript -->
-    <main class="dg-columns__main" style="overflow: hidden; display: flex; flex-direction: column;">
-      <div style="padding: 1rem 1rem 0; border-bottom: 1px solid var(--dg-color-border);">
-        <h2 style="margin: 0; font-size: 1rem; font-weight: 600;" id="active-demo-name">No demo selected</h2>
-      </div>
-      <div class="conversation-log" id="conversation-log" style="flex: 1;">
-        <div class="dg-alert dg-alert--info" id="welcome-message">
-          Select a demo from the left panel and press Start Session.
-        </div>
+    <!-- CENTER PANEL: conversation transcript -->
+    <main class="column card">
+      <header class="column-header">
+        <p class="label column-kicker">Conversation</p>
+        <h1 class="column-title" id="active-demo-name">No demo selected</h1>
+      </header>
+      <div class="conversation-log" id="conversation-log">
+        <p class="notice" id="welcome-message">Select a demo from the left panel and press Start session.</p>
       </div>
     </main>
 
-    <!-- RIGHT PANEL: Event log / Database -->
-    <aside class="dg-columns__aside dg-columns__aside--right" style="overflow: hidden; border-left: 1px solid var(--dg-color-border); display: flex; flex-direction: column; flex-shrink: 1; min-width: 0;">
-      <!-- Tab bar -->
-      <div style="display: flex; border-bottom: 1px solid var(--dg-color-border); flex-shrink: 0;">
-        <button id="tab-eventlog-btn" onclick="switchRightTab('eventlog')" style="flex: 1; padding: 0.6rem 0.5rem; font-size: 0.8rem; font-weight: 600; background: none; border: none; border-bottom: 2px solid #13ef95; color: #13ef95; cursor: pointer;">Event Log</button>
-        <button id="tab-database-btn" onclick="switchRightTab('database')" style="flex: 1; padding: 0.6rem 0.5rem; font-size: 0.8rem; font-weight: 600; background: none; border: none; border-bottom: 2px solid transparent; color: var(--dg-color-text-muted); cursor: pointer;">Database</button>
+    <!-- RIGHT PANEL: event log / database -->
+    <aside class="column card side-column">
+      <div class="tabs" role="tablist">
+        <button id="tab-eventlog-btn" class="tab label active" role="tab" aria-selected="true" onclick="switchRightTab('eventlog')">Event log</button>
+        <button id="tab-database-btn" class="tab label" role="tab" aria-selected="false" onclick="switchRightTab('database')">Database</button>
       </div>
-      <!-- Event Log panel -->
-      <div id="eventlog-panel" style="flex: 1; overflow: hidden; display: flex; flex-direction: column;">
+      <div id="eventlog-panel" class="tab-panel">
         <div class="event-log" id="event-log"></div>
       </div>
-      <!-- Database panel -->
-      <div id="database-panel" style="flex: 1; overflow-y: auto; display: none; flex-direction: column;">
-        <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--dg-color-border); flex-shrink: 0;">
-          <span style="font-size: 0.8rem; font-weight: 600; color: var(--dg-color-text-muted);">Mock Accounts</span>
-          <button class="dg-btn dg-btn--ghost dg-btn--xs" id="regenerate-btn" onclick="regenerateCitibankData()">↺ Regenerate</button>
+      <div id="database-panel" class="tab-panel" hidden>
+        <div class="database-header">
+          <span class="label">Mock accounts</span>
+          <button class="pill-button pill-button--paper label" id="regenerate-btn" onclick="regenerateCitibankData()">↺ Regenerate</button>
         </div>
-        <div id="database-content" style="padding: 0.75rem;"></div>
+        <div id="database-content" class="database-content"></div>
       </div>
     </aside>
 
@@ -159,79 +110,76 @@
 
   <!-- Builder slide-in panel -->
   <div class="builder-overlay" id="builder-overlay"></div>
-  <div class="builder-panel" id="builder-panel">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
-      <h2 style="margin: 0; font-size: 1.1rem; font-weight: 700;" id="builder-title">New Demo</h2>
-      <button class="dg-btn dg-btn--ghost dg-btn--sm" id="builder-close">
-        <i class="fa fa-times"></i>
+  <div class="builder-panel" id="builder-panel" role="dialog" aria-modal="true" aria-labelledby="builder-title">
+    <div class="builder-header">
+      <h2 id="builder-title">New demo</h2>
+      <button class="icon-button" id="builder-close" title="Close">
+        <i class="fa fa-times" aria-hidden="true"></i>
       </button>
     </div>
 
-    <form id="builder-form">
+    <form id="builder-form" class="builder-form">
       <input type="hidden" id="builder-id" name="id">
       <input type="hidden" id="builder-default" name="default" value="">
 
-      <div class="dg-form-field">
-        <label class="dg-form-field__label">Demo Name *</label>
-        <input class="dg-input" type="text" id="builder-name" name="name" required placeholder="e.g. Acme Support Bot">
+      <div class="field">
+        <label class="label" for="builder-name">Demo name *</label>
+        <input type="text" id="builder-name" name="name" required placeholder="e.g. Acme support bot">
       </div>
 
-      <div class="dg-form-field">
-        <label class="dg-form-field__label">Company</label>
-        <input class="dg-input" type="text" id="builder-company" name="company" placeholder="e.g. Acme Corp">
+      <div class="field">
+        <label class="label" for="builder-company">Company</label>
+        <input type="text" id="builder-company" name="company" placeholder="e.g. Acme Corp">
       </div>
 
-      <div class="dg-form-field">
-        <label class="dg-form-field__label">Personality</label>
-        <textarea class="dg-textarea" id="builder-personality" name="personality" rows="2" placeholder="Brief personality description"></textarea>
+      <div class="field">
+        <label class="label" for="builder-personality">Personality</label>
+        <textarea id="builder-personality" name="personality" rows="2" placeholder="Brief personality description"></textarea>
       </div>
 
-      <div class="dg-form-field">
-        <label class="dg-form-field__label">System Prompt *</label>
-        <textarea class="dg-textarea" id="builder-system-prompt" name="systemPrompt" rows="6" required placeholder="You are a helpful agent for..."></textarea>
+      <div class="field">
+        <label class="label" for="builder-system-prompt">System prompt *</label>
+        <textarea id="builder-system-prompt" name="systemPrompt" rows="6" required placeholder="You are a helpful agent for..."></textarea>
       </div>
 
-      <div class="dg-form-field">
-        <label class="dg-form-field__label">Greeting</label>
-        <input class="dg-input" type="text" id="builder-greeting" name="greeting" placeholder="Hello, how can I help you today?">
+      <div class="field">
+        <label class="label" for="builder-greeting">Greeting</label>
+        <input type="text" id="builder-greeting" name="greeting" placeholder="Hello, how can I help you today?">
       </div>
 
-      <div class="dg-form-field">
-        <label class="dg-form-field__label">Language</label>
-        <select class="dg-select" id="builder-language" name="language">
-          <option value="en-US">English (US)</option>
-          <option value="en-PH">English (Philippines)</option>
-          <option value="tl">Tagalog</option>
-          <option value="ar">Arabic</option>
+      <div class="field">
+        <label class="label" for="builder-language">Language</label>
+        <select id="builder-language" name="language">
+          <option value="en">English (en)</option>
         </select>
       </div>
 
-      <div class="dg-form-field">
-        <label class="dg-form-field__label">Voice Model</label>
-        <select class="dg-select" id="builder-voice-model" name="voiceModel">
+      <div class="field">
+        <label class="label" for="builder-voice-model">Voice model</label>
+        <select id="builder-voice-model" name="voiceModel">
           <!-- Populated from /tts-models -->
         </select>
       </div>
 
-      <div class="dg-form-field">
-        <label class="dg-form-field__label">Hotword (optional)</label>
-        <input class="dg-input" type="text" id="builder-hotword" name="hotword" placeholder="e.g. Hey Saga">
+      <div class="field">
+        <label class="label" for="builder-hotword">Hotword (optional)</label>
+        <input type="text" id="builder-hotword" name="hotword" placeholder="e.g. Hey Saga">
       </div>
 
       <input type="hidden" id="builder-mode" name="mode" value="voice_agent">
 
-      <div class="dg-form-field">
-        <label class="dg-form-field__label" style="margin-bottom: 0.5rem;">Functions</label>
-        <div id="builder-functions" style="display: flex; flex-direction: column; gap: 0.5rem;">
-          <!-- Toggles injected by JS from FUNCTION_DEFINITIONS -->
+      <div class="field">
+        <span class="label">Functions</span>
+        <div id="builder-functions" class="function-toggles">
+          <!-- Toggles injected by JS -->
         </div>
       </div>
 
-      <div style="margin-top: 1.5rem; display: flex; gap: 0.75rem;">
-        <button type="submit" class="dg-btn dg-btn--primary" style="flex: 1;">
-          <i class="fa fa-save"></i> Save Demo
+      <div class="builder-actions">
+        <button type="submit" class="cta label">
+          <i class="fa fa-save" aria-hidden="true"></i> Save demo
         </button>
-        <button type="button" class="dg-btn dg-btn--ghost" id="builder-cancel">Cancel</button>
+        <button type="button" class="pill-button pill-button--paper label" id="builder-cancel">Cancel</button>
       </div>
     </form>
   </div>
@@ -251,6 +199,7 @@
     let isActive = false;
     let selectedConfig = null;
     let allTTSModels = [];
+    let builderVoiceWanted = '';  // voice of the config open in the builder
     let currentLanguage = 'en';
     let currentVoiceModel = 'aura-2-thalia-en';
     let currentVoiceName = '';
@@ -273,9 +222,21 @@
     function toggleLeftPanel() {
       const panel = document.getElementById('left-panel');
       const icon = document.getElementById('left-toggle-icon');
+      const toggle = document.getElementById('left-toggle');
       const collapsed = panel.classList.toggle('collapsed');
       icon.className = collapsed ? 'fa fa-chevron-right' : 'fa fa-chevron-left';
+      toggle.title = collapsed ? 'Expand panel' : 'Collapse panel';
+      toggle.setAttribute('aria-expanded', String(!collapsed));
     }
+
+    // ── Theme: data-theme on <html> flips the kit's paper surface ──
+    const themeToggle = document.getElementById('theme-toggle');
+    themeToggle.checked = document.documentElement.dataset.theme !== 'light';
+    themeToggle.addEventListener('change', () => {
+      const theme = themeToggle.checked ? 'dark' : 'light';
+      document.documentElement.dataset.theme = theme;
+      localStorage.setItem('theme', theme);
+    });
 
     // ── Config loader ─────────────────────────────────────
     async function loadConfigs() {
@@ -295,27 +256,32 @@
       const container = document.getElementById('demo-selector');
       container.innerHTML = '';
       if (configs.length === 0) {
-        container.innerHTML = '<p style="color: var(--dg-color-text-muted); font-size: 0.85rem;">No demos yet. Click New Demo to create one.</p>';
+        container.innerHTML = '<p class="side-note">No demos yet. Use New demo to create one.</p>';
         return;
       }
       configs.forEach(cfg => {
         const card = document.createElement('div');
-        card.className = 'dg-card dg-card--selectable';
+        card.className = 'demo-card';
         card.dataset.configId = cfg.id;
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
         card.innerHTML = `
-          <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-            <div>
-              <div style="font-weight: 600;">${escapeHtml(cfg.name)}</div>
-              <div style="font-size: 0.8rem; color: var(--dg-color-text-muted);">${escapeHtml(cfg.company)} &middot; ${escapeHtml(cfg.language)}</div>
-              <div style="font-size: 0.75rem; color: var(--dg-color-text-muted); margin-top: 0.15rem;">${escapeHtml(cfg.ttsProvider === 'eleven_labs' ? (cfg.elevenLabsVoiceName || cfg.elevenLabsModel || 'eleven_turbo_v2_5') : (n => n.charAt(0).toUpperCase() + n.slice(1))(cfg.voiceName || (cfg.voiceModel || '').replace('aura-2-','').replace('aura-','').split('-')[0])) }</div>
-            </div>
-            <button class="dg-btn dg-btn--ghost dg-btn--xs edit-config-btn" data-config-id="${escapeHtml(cfg.id)}" title="Edit">
-              <i class="fa fa-edit"></i>
-            </button>
+          <div class="demo-card__text">
+            <div class="demo-card__name">${escapeHtml(cfg.name)}</div>
+            <div class="demo-card__meta">${escapeHtml(cfg.company)} &middot; ${escapeHtml(cfg.language)}</div>
+            <div class="demo-card__voice">${escapeHtml(cfg.ttsProvider === 'eleven_labs' ? (cfg.elevenLabsVoiceName || cfg.elevenLabsModel || 'eleven_turbo_v2_5') : (n => n.charAt(0).toUpperCase() + n.slice(1))(cfg.voiceName || (cfg.voiceModel || '').replace('aura-2-','').replace('aura-','').split('-')[0])) }</div>
           </div>
+          <button class="icon-button edit-config-btn" title="Edit demo" aria-label="Edit ${escapeHtml(cfg.name)}">
+            <i class="fa fa-pen" aria-hidden="true"></i>
+          </button>
         `;
         card.addEventListener('click', (e) => {
           if (e.target.closest('.edit-config-btn')) return;
+          selectConfig(cfg);
+        });
+        card.addEventListener('keydown', (e) => {
+          if (e.target !== card || (e.key !== 'Enter' && e.key !== ' ')) return;
+          e.preventDefault();
           selectConfig(cfg);
         });
         card.querySelector('.edit-config-btn').addEventListener('click', () => openBuilder(cfg));
@@ -325,9 +291,11 @@
 
     function selectConfig(cfg) {
       selectedConfig = cfg;
-      document.querySelectorAll('#demo-selector .dg-card--selectable').forEach(c => c.classList.remove('dg-card--selected'));
-      const card = document.querySelector(`[data-config-id="${cfg.id}"]`);
-      if (card) card.classList.add('dg-card--selected');
+      document.querySelectorAll('#demo-selector .demo-card').forEach(c => {
+        const selected = c.dataset.configId === cfg.id;
+        c.classList.toggle('selected', selected);
+        c.setAttribute('aria-pressed', String(selected));
+      });
       document.getElementById('active-demo-name').textContent = cfg.name;
       // Sync language/voice selects
       if (cfg.language) document.getElementById('language-select').value = cfg.language;
@@ -337,6 +305,13 @@
       if (cfg.voiceModel) currentVoiceModel = cfg.voiceModel;
       const derivedName = (cfg.voiceModel || '').replace('aura-2-','').replace('aura-','').split('-')[0];
       currentVoiceName = cfg.voiceName || (derivedName.charAt(0).toUpperCase() + derivedName.slice(1));
+      // The Citibank demo shows its mock accounts; every other demo the event log
+      if (cfg.id === 'citibank') {
+        loadCitibankData();
+        switchRightTab('database');
+      } else {
+        switchRightTab('eventlog');
+      }
     }
 
     // ── Builder panel ─────────────────────────────────────
@@ -347,7 +322,7 @@
       const form = document.getElementById('builder-form');
       form.reset();
       if (existingConfig) {
-        title.textContent = 'Edit Demo';
+        title.textContent = 'Edit demo';
         document.getElementById('builder-id').value = existingConfig.id || '';
         document.getElementById('builder-default').value = existingConfig.default ? 'true' : '';
         document.getElementById('builder-name').value = existingConfig.name || '';
@@ -360,11 +335,14 @@
         document.getElementById('builder-language').value = lang;
         populateVoiceSelect(document.getElementById('builder-voice-model'), lang);
         document.getElementById('builder-voice-model').value = existingConfig.voiceModel || '';
+        // If /tts-models has not answered yet, loadTTSModels fills this in later
+        builderVoiceWanted = existingConfig.voiceModel || '';
         document.getElementById('builder-hotword').value = existingConfig.hotword || '';
         document.getElementById('builder-mode').value = existingConfig.mode || 'voice_agent';
       } else {
-        title.textContent = 'New Demo';
+        title.textContent = 'New demo';
         document.getElementById('builder-id').value = '';
+        builderVoiceWanted = '';
       }
       panel.classList.add('open');
       overlay.classList.add('open');
@@ -456,7 +434,15 @@
           }
 
           populateVoiceSelect(document.getElementById('voice-model-select'), currentLanguage);
-          populateVoiceSelect(document.getElementById('builder-voice-model'), currentLanguage);
+          const builderVoice = document.getElementById('builder-voice-model');
+          const builderLang = document.getElementById('builder-language');
+          if (document.getElementById('builder-panel').classList.contains('open')) {
+            // The builder opened before the models arrived: fill it for the config being edited
+            populateVoiceSelect(builderVoice, builderLang.value);
+            if (builderVoiceWanted) builderVoice.value = builderVoiceWanted;
+          } else {
+            populateVoiceSelect(builderVoice, currentLanguage);
+          }
 
           // Set default voice model selection
           const voiceSel = document.getElementById('voice-model-select');
@@ -495,7 +481,7 @@
         inputSelect.innerHTML = '';
         const defaultOption = document.createElement('option');
         defaultOption.value = 'default';
-        defaultOption.text = 'Default Device';
+        defaultOption.text = 'Default device';
         defaultOption.selected = true;
         inputSelect.appendChild(defaultOption);
 
@@ -526,6 +512,7 @@
     let mediaStream;
     let processor;
     let microphone;
+    let micAnalyser = null;    // feeds the voice ring while listening (read-only tap)
 
     function floatToInt16(float32) {
       const out = new Int16Array(float32.length);
@@ -597,10 +584,7 @@
         try {
           // Create output AudioContext here (inside user gesture) so Chrome's
           // autoplay policy doesn't block audio playback later
-          if (!audioOutputContext || audioOutputContext.state === 'closed') {
-            audioOutputContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-            nextPlayTime = audioOutputContext.currentTime;
-          }
+          ensureOutputContext();
           if (audioOutputContext.state === 'suspended') {
             await audioOutputContext.resume();
           }
@@ -610,6 +594,9 @@
             try { await audioContext.resume(); } catch(_) {}
           }
           microphone = audioContext.createMediaStreamSource(mediaStream);
+          micAnalyser = audioContext.createAnalyser();
+          micAnalyser.fftSize = 1024;
+          microphone.connect(micAnalyser);
           const bufferSize = 1024;
           processor = audioContext.createScriptProcessor(bufferSize, 1, 1);
           microphone.connect(processor);
@@ -646,6 +633,7 @@
     function stopAudioCapture() {
       if (processor) { processor.disconnect(); processor = null; }
       if (microphone) { microphone.disconnect(); microphone = null; }
+      micAnalyser = null;
       if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
       if (audioContext && audioContext.state !== 'closed') { audioContext.close(); audioContext = null; }
       stopAudioOutput();
@@ -653,17 +641,27 @@
 
     // ── Audio output ───────────────────────────────────────
     let audioOutputContext = null;
+    let outputAnalyser = null; // feeds the voice ring while the agent speaks (read-only tap)
     let nextPlayTime = 0;
+
+    // One place creates the output context, and its analyser with it: barge-in
+    // closes the context, and the next audio chunk opens a new one.
+    function ensureOutputContext() {
+      if (!audioOutputContext || audioOutputContext.state === 'closed') {
+        audioOutputContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+        outputAnalyser = audioOutputContext.createAnalyser();
+        outputAnalyser.fftSize = 1024;
+        nextPlayTime = audioOutputContext.currentTime;
+      }
+    }
     let audioOutputSampleRate = 16000;
     let lastSeq = -1;
 
     function playAudioOutput(audioData, sampleRate) {
       try {
-        if (!audioOutputContext || audioOutputContext.state === 'closed') {
-          // Fallback only -- context should already be created in startAudioCapture
-          audioOutputContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-          nextPlayTime = audioOutputContext.currentTime;
-        }
+        // Normally created in startAudioCapture (inside the click, for autoplay);
+        // this reopens it after barge-in closed it.
+        ensureOutputContext();
         if (sampleRate) audioOutputSampleRate = sampleRate;
         const pcmData = new Int16Array(audioData);
         const floatData = new Float32Array(pcmData.length);
@@ -686,6 +684,7 @@
         gainNode.gain.value = 1.0;
         source.connect(gainNode);
         gainNode.connect(audioOutputContext.destination);
+        gainNode.connect(outputAnalyser);
         const currentTime = audioOutputContext.currentTime;
         if (nextPlayTime <= currentTime + 0.03) {
           nextPlayTime = currentTime + 0.03;
@@ -705,6 +704,7 @@
         audioOutputContext.close();
         audioOutputContext = null;
       }
+      outputAnalyser = null;
       audioOutputSampleRate = 16000;
     }
 
@@ -747,7 +747,7 @@
             browserAudio: true
           });
 
-          startBtn.innerHTML = '<i class="fa fa-stop"></i> Stop Session';
+          startBtn.innerHTML = '<i class="fa fa-stop" aria-hidden="true"></i> Stop session';
           setStatus('active', 'Active');
           isActive = true;
 
@@ -764,7 +764,7 @@
       } else {
         socket.emit('stop_voice_agent');
         stopAudioCapture();
-        startBtn.innerHTML = '<i class="fa fa-microphone"></i> Start Session';
+        startBtn.innerHTML = '<i class="fa fa-microphone" aria-hidden="true"></i> Start session';
         setStatus('idle', 'Ready');
         isActive = false;
       }
@@ -780,7 +780,7 @@
       // The server ends this tab's session on disconnect, so release the mic too.
       stopAudioCapture();
       isActive = false;
-      startBtn.innerHTML = '<i class="fa fa-microphone"></i> Start Session';
+      startBtn.innerHTML = '<i class="fa fa-microphone" aria-hidden="true"></i> Start session';
       setStatus('idle', 'Disconnected');
     });
 
@@ -816,29 +816,23 @@
     // ── Conversation display ───────────────────────────────
     function appendConversationMessage(data) {
       const div = document.createElement('div');
-      div.style.cssText = 'margin-bottom: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 6px;';
+      div.className = 'message';
 
       const roleLabel = document.createElement('span');
-      roleLabel.style.cssText = 'font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; display: block; margin-bottom: 0.25rem;';
+      roleLabel.className = 'label message__role';
 
       const contentSpan = document.createElement('span');
-      contentSpan.style.cssText = 'font-size: 0.9rem; line-height: 1.4;';
+      contentSpan.className = 'message__text';
       contentSpan.textContent = data.content;
 
       if (data.role === 'assistant' || data.role === 'agent') {
-        div.style.background = 'rgba(19, 239, 149, 0.05)';
-        div.style.borderLeft = '3px solid #13ef95';
-        roleLabel.style.color = '#13ef95';
+        div.classList.add('message--agent');
         roleLabel.textContent = 'Agent';
       } else if (data.role === 'user') {
-        div.style.background = 'rgba(255,255,255,0.04)';
-        div.style.borderLeft = '3px solid #666';
-        roleLabel.style.color = '#aaa';
+        div.classList.add('message--user');
         roleLabel.textContent = 'You';
       } else {
-        div.style.background = 'rgba(255,200,0,0.05)';
-        div.style.borderLeft = '3px solid #666';
-        roleLabel.style.color = '#888';
+        div.classList.add('message--system');
         roleLabel.textContent = data.role || 'System';
       }
 
@@ -850,27 +844,28 @@
 
     function appendEventLog(data) {
       const div = document.createElement('div');
-      div.style.cssText = 'padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.05); overflow-wrap: break-word; word-break: break-word;';
+      div.className = 'log-line';
       div.innerHTML = convertAnsiToHtml(data.message || JSON.stringify(data));
       eventLog.appendChild(div);
       eventLog.scrollTop = eventLog.scrollHeight;
     }
 
     function convertAnsiToHtml(text) {
+      // common/log_formatter.py colours; each theme sets the class colours in style.css
       const colorMap = {
-        '[38;5;231m': 'color: #fff;',
-        '[38;5;116m': 'color: #87d7d7;',
-        '[38;5;114m': 'color: #87d787;',
-        '[38;5;183m': 'color: #d7afff;',
-        '[38;5;186m': 'color: #d7d787;',
+        '[38;5;231m': 'log-default',
+        '[38;5;116m': 'log-user',
+        '[38;5;114m': 'log-agent',
+        '[38;5;183m': 'log-function',
+        '[38;5;186m': 'log-latency',
       };
-      let html = escapeHtml(text).replace(/\[0m/g, '');
-      for (const [ansi, style] of Object.entries(colorMap)) {
+      let html = escapeHtml(text).replace(/\x1b/g, '').replace(/\[0m/g, '');
+      for (const [ansi, cls] of Object.entries(colorMap)) {
         const parts = html.split(ansi);
         if (parts.length > 1) {
           html = parts.map((part, i) => {
             if (i === 0) return part;
-            return `<span style="${style}">${part}</span>`;
+            return `<span class="${cls}">${part}</span>`;
           }).join('');
         }
       }
@@ -888,7 +883,7 @@
       container.innerHTML = '';
       KNOWN_FUNCTIONS.forEach(fn => {
         const label = document.createElement('label');
-        label.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-size: 0.875rem;';
+        label.className = 'toggle toggle--paper';
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.name = 'functions';
@@ -918,13 +913,12 @@
       const evtBtn = document.getElementById('tab-eventlog-btn');
       const dbBtn = document.getElementById('tab-database-btn');
 
-      evtPanel.style.display = tab === 'eventlog' ? 'flex' : 'none';
-      dbPanel.style.display = tab === 'database' ? 'flex' : 'none';
-
-      evtBtn.style.borderBottomColor = tab === 'eventlog' ? '#13ef95' : 'transparent';
-      evtBtn.style.color = tab === 'eventlog' ? '#13ef95' : 'var(--dg-color-text-muted)';
-      dbBtn.style.borderBottomColor = tab === 'database' ? '#13ef95' : 'transparent';
-      dbBtn.style.color = tab === 'database' ? '#13ef95' : 'var(--dg-color-text-muted)';
+      evtPanel.hidden = tab !== 'eventlog';
+      dbPanel.hidden = tab !== 'database';
+      evtBtn.classList.toggle('active', tab === 'eventlog');
+      dbBtn.classList.toggle('active', tab === 'database');
+      evtBtn.setAttribute('aria-selected', String(tab === 'eventlog'));
+      dbBtn.setAttribute('aria-selected', String(tab === 'database'));
     }
 
     async function loadCitibankData() {
@@ -940,27 +934,29 @@
     function renderDatabasePanel(data) {
       const container = document.getElementById('database-content');
       if (!data || !data.accounts) {
-        container.innerHTML = '<p style="color:var(--dg-color-text-muted); font-size:0.85rem;">No data available.</p>';
+        container.innerHTML = '<p class="notice">No data available.</p>';
         return;
       }
+      const money = n => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      // Server-generated fixtures, escaped anyway: tools can change some fields mid-call
       container.innerHTML = data.accounts.map(acc => `
-        <div style="background: rgba(255,255,255,0.04); border: 1px solid var(--dg-color-border); border-radius: 6px; padding: 0.75rem; margin-bottom: 0.75rem;">
-          <div style="font-weight: 700; font-size: 0.9rem; margin-bottom: 0.4rem;">${acc.name} ${acc.card_locked ? '<span style="color:#ff6b6b; font-size:0.7rem;">🔒 LOCKED</span>' : ''}</div>
-          <div style="font-size: 0.78rem; line-height: 1.9; color: var(--dg-color-text-muted);">
-            <div>DOB: <span style="color: #fff;">${formatDob(acc.dob)}</span></div>
-            <div>Last 4: <span style="color: #fff; font-weight: 600; letter-spacing: 0.1em;">${acc.last_four}</span></div>
-            <div>Balance: <span style="color: #13ef95; font-weight: 600;">$${acc.balance.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}</span> <span style="color:rgba(255,255,255,0.3);">${acc.account_type}</span></div>
-            <div>Due: <span style="color: #ffb347; font-weight: 600;">$${acc.balance_due.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}</span> <span style="color:rgba(255,255,255,0.3);">by ${acc.payment_due_date}</span></div>
-            <div>Rewards: <span style="color: #87d7ff;">${acc.rewards_points.toLocaleString()} pts</span></div>
-            ${acc.late_fee > 0 ? `<div style="color: #ff6b6b;">Late fee: $${acc.late_fee.toFixed(2)}</div>` : ''}
-            ${acc.autopay.enrolled ? `<div style="color: rgba(255,255,255,0.4);">Autopay: ${acc.autopay.amount_type}</div>` : '<div style="color: rgba(255,255,255,0.25);">No autopay</div>'}
-          </div>
-          <div style="margin-top: 0.5rem; border-top: 1px solid rgba(255,255,255,0.07); padding-top: 0.5rem;">
-            <div style="font-size: 0.7rem; font-weight: 600; color: var(--dg-color-text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.3rem;">Recent</div>
+        <div class="account">
+          <div class="account__name">${escapeHtml(acc.name)} ${acc.card_locked ? '<span class="account__locked label">Locked</span>' : ''}</div>
+          <dl class="account__facts">
+            <dt>DOB</dt><dd>${escapeHtml(formatDob(acc.dob))}</dd>
+            <dt>Last 4</dt><dd class="font-mono">${escapeHtml(acc.last_four)}</dd>
+            <dt>Balance</dt><dd><span class="amount">$${money(acc.balance)}</span> <span class="muted">${escapeHtml(acc.account_type)}</span></dd>
+            <dt>Due</dt><dd><span class="amount amount--due">$${money(acc.balance_due)}</span> <span class="muted">by ${escapeHtml(acc.payment_due_date)}</span></dd>
+            <dt>Rewards</dt><dd>${acc.rewards_points.toLocaleString()} pts</dd>
+            ${acc.late_fee > 0 ? `<dt>Late fee</dt><dd class="amount--negative">$${acc.late_fee.toFixed(2)}</dd>` : ''}
+            <dt>Autopay</dt><dd>${acc.autopay.enrolled ? escapeHtml(acc.autopay.amount_type) : '<span class="muted">None</span>'}</dd>
+          </dl>
+          <div class="account__recent">
+            <div class="label muted">Recent</div>
             ${acc.transactions.slice(0, 3).map(t => `
-              <div style="display: flex; justify-content: space-between; font-size: 0.74rem; padding: 0.1rem 0;">
-                <span style="color: rgba(255,255,255,0.65); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;">${t.description}</span>
-                <span style="color: ${t.amount < 0 ? '#ff6b6b' : '#13ef95'}; margin-left: 0.5rem; flex-shrink: 0; font-weight: 600;">${t.amount < 0 ? '-' : '+'}$${Math.abs(t.amount).toFixed(2)}</span>
+              <div class="transaction">
+                <span class="transaction__desc">${escapeHtml(t.description)}</span>
+                <span class="${t.amount < 0 ? 'amount--negative' : 'amount'}">${t.amount < 0 ? '-' : '+'}$${Math.abs(t.amount).toFixed(2)}</span>
               </div>
             `).join('')}
           </div>
@@ -997,17 +993,31 @@
       }
     });
 
-    // Override selectConfig to auto-switch to database tab for citibank
-    const _origSelectConfig = selectConfig;
-    selectConfig = function(cfg) {
-      _origSelectConfig(cfg);
-      if (cfg.id === 'citibank') {
-        loadCitibankData();
-        switchRightTab('database');
-      } else {
-        switchRightTab('eventlog');
+    // ── Voice ring (<deepgram-voice-ring>, static/vdui) ─────
+    // "speaking" while agent audio is scheduled, "listening" otherwise. The level
+    // is the RMS of the matching analyser, 0..1. Both analysers only read the
+    // graph; neither sits in the capture or playback path.
+    const ring = document.getElementById('ring');
+    const ringSamples = new Uint8Array(1024);
+    let ringState = ring ? ring.getAttribute('state') : null;
+    function analyserLevel(analyser) {
+      if (!analyser) return 0;
+      analyser.getByteTimeDomainData(ringSamples);
+      let sum = 0;
+      for (const v of ringSamples) sum += ((v - 128) / 128) ** 2;
+      return Math.min(1, Math.sqrt(sum / ringSamples.length) * 4);
+    }
+    function tickRing() {
+      const speaking = isActive && !!audioOutputContext && nextPlayTime > audioOutputContext.currentTime;
+      const state = speaking ? 'speaking' : 'listening';
+      if (state !== ringState) {
+        ring.setAttribute('state', state);
+        ringState = state;
       }
-    };
+      ring.level = speaking ? analyserLevel(outputAnalyser) : (isActive ? analyserLevel(micAnalyser) : 0);
+      requestAnimationFrame(tickRing);
+    }
+    if (ring) tickRing();
   </script>
 </body>
 </html>

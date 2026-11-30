@@ -1,59 +1,740 @@
-/* Flask Voice Agent Demo — local overrides */
-/* Deepgram design system loaded via CDN in index.html */
+/*
+ * Page layout on top of Deepgram's brand kit (static/vdui/brand.css, v0.6.0).
+ * Colours, fonts, and the label / card / glass / stage-glow utilities come from the
+ * kit; use its tokens (var(--color-*)) here, never raw hex.
+ *
+ * Surfaces: the left panel is the stage (dark texture, glass panels, the voice
+ * ring, one magenta call to action). The conversation and the event log /
+ * database column are cards on paper. The Dark mode toggle sets data-theme on
+ * <html>, which flips the paper surface; the stage stays dark in both themes.
+ */
 
 :root {
+  /* Text on the stage is white in both themes, as in the kit */
+  --stage-text: white;
+  --stage-text-muted: rgb(255 255 255 / 0.72);
+  --stage-line: rgb(255 255 255 / 0.16);
+  --stage-fill: rgb(255 255 255 / 0.06);
+
+  /* Event log colours (convertAnsiToHtml): readable on light paper */
+  --log-default: var(--color-fg);
+  --log-user: color-mix(in srgb, var(--color-ring-blue) 60%, var(--color-ink));
+  --log-agent: color-mix(in srgb, var(--color-lime) 50%, var(--color-ink));
+  --log-function: var(--color-violet);
+  --log-latency: color-mix(in srgb, var(--color-orange) 70%, var(--color-ink));
+
+  /* Money in the mock accounts */
+  --amount-positive: color-mix(in srgb, var(--color-lime) 55%, var(--color-ink));
+  --amount-due: color-mix(in srgb, var(--color-orange) 80%, var(--color-ink));
+  --amount-negative: var(--color-red);
+}
+
+:root[data-theme="dark"] {
   color-scheme: dark;
+  --log-user: var(--color-ring-blue);
+  --log-agent: var(--color-lime);
+  --log-function: var(--color-violet-3);
+  --log-latency: var(--color-yellow);
+  --amount-positive: var(--color-lime);
+  --amount-due: var(--color-orange);
 }
 
-/* Conversation transcript area */
-.conversation-log {
-  height: 100%;
+body {
+  margin: 0;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+button,
+select,
+input,
+textarea {
+  font: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-magenta);
+  outline-offset: 2px;
+}
+
+.muted {
+  color: var(--color-muted);
+}
+
+/* ── Layout ─────────────────────────────────────────────── */
+
+.app {
+  display: flex;
+  gap: 1.25rem;
+  height: 100dvh;
+  padding-right: 1.25rem;
+  box-sizing: border-box;
+}
+
+/* ── Stage: the left panel ──────────────────────────────── */
+
+.sidebar {
+  position: relative;
+  width: 20rem;
+  flex: none;
+  color: var(--stage-text);
+  display: flex;
+  flex-direction: column;
+  transition: width 0.25s ease;
+}
+
+.sidebar.collapsed {
+  width: 3rem;
+}
+
+.sidebar.collapsed .sidebar-content {
+  display: none;
+}
+
+.rail-toggle {
+  align-self: flex-end;
+  margin: 0.5rem 0.5rem 0;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  border: 1px solid var(--stage-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--stage-text-muted);
+  cursor: pointer;
+}
+
+.sidebar.collapsed .rail-toggle {
+  align-self: center;
+}
+
+.rail-toggle:hover {
+  color: var(--stage-text);
+  background: var(--stage-fill);
+}
+
+.sidebar-content {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: var(--dg-space-4, 1rem);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0 1.25rem 1.5rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--stage-line) transparent;
 }
 
-/* Per-message styling */
-.message-agent {
-  color: var(--dg-color-brand-green, #13ef95);
-}
-.message-user {
-  color: var(--dg-color-text-primary, #fff);
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
 }
 
-/* Raw event log panel */
-.event-log {
-  font-family: monospace;
+.brand-logo {
+  width: 8.5rem;
+  height: auto;
+}
+
+.brand-kicker {
+  margin: 0;
+  color: var(--stage-text-muted);
+}
+
+.ring {
+  display: block;
+  align-self: center;
+  width: 10rem;
+  height: 10rem;
+  flex: none;
+}
+
+/* The one magenta call to action on the page */
+.cta {
+  width: 100%;
+  padding: 0.875rem 1.25rem;
+  border: none;
+  border-radius: 999px;
+  background: var(--color-magenta);
+  color: var(--color-ink);
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.cta:hover {
+  background: var(--color-magenta-2);
+}
+
+.status {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--stage-text-muted);
+}
+
+.status[data-status="active"] {
+  color: var(--color-lime);
+}
+
+.status[data-status="error"] {
+  color: var(--color-orange);
+}
+
+.side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-radius: 1.5rem;
+}
+
+.side-label,
+.side-note {
+  margin: 0;
+  color: var(--stage-text-muted);
+}
+
+.side-note {
+  font-size: 0.8125rem;
+}
+
+.demo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.demo-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--stage-line);
+  border-radius: 1rem;
+  background: var(--stage-fill);
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.demo-card:hover {
+  border-color: rgb(255 255 255 / 0.32);
+}
+
+.demo-card.selected {
+  border-color: var(--color-magenta);
+  background: rgb(224 66 255 / 0.12);
+}
+
+.demo-card__text {
+  min-width: 0;
+}
+
+.demo-card__name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.demo-card__meta,
+.demo-card__voice {
+  font-size: 0.8125rem;
+  color: var(--stage-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.demo-card__voice {
+  font-family: var(--font-mono);
   font-size: 0.75rem;
-  height: 100%;
-  overflow-y: auto;
-  padding: var(--dg-space-3, 0.75rem);
-  color: var(--dg-color-text-muted, #888);
 }
 
-/* Builder slide-in panel */
-.builder-panel {
-  position: fixed;
-  top: 0;
-  right: -480px;
-  width: 480px;
-  height: 100vh;
-  background: var(--dg-color-surface-2, #1a1a1e);
-  border-left: 1px solid var(--dg-color-border, #2a2a30);
-  transition: right 0.3s ease;
+.icon-button {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--stage-line);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--stage-fill);
+}
+
+/* Secondary actions: outline pills */
+.pill-button {
+  width: 100%;
+  padding: 0.625rem 1rem;
+  border: 1px solid var(--stage-line);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.pill-button:hover {
+  background: var(--stage-fill);
+}
+
+.pill-button--paper {
+  width: auto;
+  border-color: var(--color-line);
+  color: var(--color-fg);
+}
+
+.pill-button--paper:hover {
+  background: var(--color-paper);
+}
+
+.pill-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.field select,
+.field input,
+.field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.875rem;
+  background: var(--color-card);
+  color: var(--color-fg);
+  font-size: 0.875rem;
+}
+
+.field select {
+  border-radius: 999px;
+  text-overflow: ellipsis;
+}
+
+.sidebar .field label {
+  color: var(--stage-text-muted);
+}
+
+.sidebar .field select {
+  border-color: var(--stage-line);
+  background: var(--stage-fill);
+  color: var(--stage-text);
+}
+
+.sidebar .field select option {
+  background: var(--color-ink);
+  color: var(--stage-text);
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  user-select: none;
+  font-size: 0.875rem;
+}
+
+.toggle input {
+  margin: 0;
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--color-magenta);
+}
+
+.spinner {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0.5rem auto;
+  border: 2px solid var(--stage-line);
+  border-top-color: var(--color-magenta);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── Paper: conversation and side column ─────────────────── */
+
+.column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 1.25rem 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  color: var(--color-fg);
+}
+
+.side-column {
+  flex: 0 1 24rem;
+}
+
+.column-header {
+  padding: 1.25rem 1.25rem 0.75rem;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.column-kicker {
+  margin: 0 0 0.25rem;
+  color: var(--color-muted);
+}
+
+.column-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+.conversation-log {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  z-index: 100;
-  padding: var(--dg-space-6, 1.5rem);
+  padding: 1rem 1.25rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
 }
-.builder-panel.open {
-  right: 0;
+
+.notice {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 1px dashed var(--color-line);
+  border-radius: 0.875rem;
+  color: var(--color-muted);
 }
+
+.message {
+  margin-bottom: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  border-left: 3px solid var(--color-faint);
+  border-radius: 0.25rem 0.75rem 0.75rem 0.25rem;
+  background: var(--color-paper);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.message--agent {
+  border-left-color: var(--color-violet);
+}
+
+.message--user {
+  border-left-color: var(--color-ring-blue);
+}
+
+.message__role {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--color-muted);
+}
+
+.message--agent .message__role {
+  color: var(--log-function);
+}
+
+.message--user .message__role {
+  color: var(--log-user);
+}
+
+.message__text {
+  font-size: 0.9375rem;
+}
+
+.tabs {
+  display: flex;
+  flex: none;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.tab {
+  flex: 1;
+  padding: 1rem 0.5rem 0.75rem;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.tab.active {
+  border-bottom-color: var(--color-magenta);
+  color: var(--color-fg);
+}
+
+.tab-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.event-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.75rem 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--log-default);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+.log-line {
+  padding: 2px 0;
+  border-bottom: 1px solid var(--color-line);
+  overflow-wrap: anywhere;
+}
+
+.log-default { color: var(--log-default); }
+.log-user { color: var(--log-user); }
+.log-agent { color: var(--log-agent); }
+.log-function { color: var(--log-function); }
+.log-latency { color: var(--log-latency); }
+
+.database-header {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-muted);
+}
+
+.database-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.75rem 1rem;
+}
+
+.account {
+  margin-bottom: 0.75rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  background: var(--color-paper);
+  font-size: 0.8125rem;
+}
+
+.account__name {
+  margin-bottom: 0.5rem;
+  font-weight: 500;
+  font-size: 0.9375rem;
+}
+
+.account__locked {
+  margin-left: 0.375rem;
+  color: var(--amount-negative);
+}
+
+.account__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+.account__facts dt {
+  color: var(--color-muted);
+}
+
+.account__facts dd {
+  margin: 0;
+}
+
+.amount {
+  color: var(--amount-positive);
+  font-weight: 500;
+}
+
+.amount--due {
+  color: var(--amount-due);
+}
+
+.amount--negative {
+  color: var(--amount-negative);
+  font-weight: 500;
+}
+
+.account__recent {
+  margin-top: 0.625rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--color-line);
+}
+
+.transaction {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.125rem 0;
+}
+
+.transaction__desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+}
+
+/* ── Demo builder: slide-in panel on paper ───────────────── */
+
 .builder-overlay {
   display: none;
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.5);
   z-index: 99;
+  background: color-mix(in srgb, var(--color-ink) 60%, transparent);
 }
+
 .builder-overlay.open {
   display: block;
+}
+
+.builder-panel {
+  position: fixed;
+  top: 0;
+  right: -32rem;
+  z-index: 100;
+  width: min(30rem, 100vw);
+  height: 100dvh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 1.5rem;
+  background: var(--color-card);
+  border-left: 1px solid var(--color-line);
+  color: var(--color-fg);
+  transition: right 0.3s ease;
+}
+
+.builder-panel.open {
+  right: 0;
+}
+
+.builder-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.5rem;
+}
+
+.builder-header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+.builder-header .icon-button {
+  border-color: var(--color-line);
+}
+
+.builder-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.builder-form .field label,
+.builder-form .field > .label {
+  color: var(--color-muted);
+}
+
+.function-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.toggle--paper {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.builder-actions {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.builder-actions .cta {
+  flex: 1;
+}
+
+/* ── Narrower screens ────────────────────────────────────── */
+
+@media (max-width: 1023px) {
+  .sidebar {
+    width: 17rem;
+  }
+
+  .app {
+    gap: 1rem;
+    padding-right: 1rem;
+  }
+
+  .side-column {
+    flex-basis: 18rem;
+  }
+}
+
+/* Phones: one column that scrolls; the stage sits above the conversation */
+@media (max-width: 719px) {
+  body {
+    height: auto;
+    overflow: auto;
+  }
+
+  .app {
+    flex-direction: column;
+    height: auto;
+    gap: 1rem;
+    padding: 0 0 1rem;
+  }
+
+  .sidebar,
+  .sidebar.collapsed {
+    width: auto;
+  }
+
+  .sidebar.collapsed .sidebar-content {
+    display: none;
+  }
+
+  .ring {
+    width: 8rem;
+    height: 8rem;
+  }
+
+  .column {
+    flex: none;
+    margin: 0 1rem;
+    height: 70dvh;
+  }
+
+  .side-column {
+    flex: none;
+    height: 60dvh;
+  }
 }

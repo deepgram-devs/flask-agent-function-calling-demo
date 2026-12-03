@@ -27,12 +27,15 @@ FAKE_ADDRESSES = [
 
 BANK_NAMES = ["Chase", "Wells Fargo", "Bank of America", "TD Bank", "SunTrust"]
 
+# The demo is branded Acme Bank (configs/citibank.json). DO NOT put a real bank's
+# name, branch address or phone numbers here: the agent reads them out to callers.
+# 555-01xx numbers are reserved for fiction.
 BRANCH_INFO = {
-    "name": "Citibank - Aventura",
-    "address": "2750 NE 199th St, Aventura, FL 33180",
+    "name": "Acme Bank - Aventura",
+    "address": "100 Acme Plaza, Aventura, FL 33180",
     "hours": "Monday through Friday, 10 AM to 5 PM, and Saturday, 10 AM to 2 PM",
-    "phone": "1-800-374-9700",
-    "customer_service_24hr": "1-888-248-4226",
+    "phone": "1-800-555-0142",
+    "customer_service_24hr": "1-888-555-0199",
 }
 
 
